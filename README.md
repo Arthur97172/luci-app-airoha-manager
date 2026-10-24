@@ -6,6 +6,48 @@
 
 界面语言自动跟随 LuCI：LuCI 为英文时显示英文，为简体中文时显示简体中文。中文界面由独立的语言包 `luci-i18n-airoha-manager-zh-cn` 提供，可单独编译、单独安装。
 
+## 安装方法
+
+### 方式一：apk 安装（推荐）
+
+把编译好的 `.apk` 传到设备上（例如 `/tmp`），然后执行：
+
+```sh
+apk add --allow-untrusted luci-app-airoha-manager-*.apk
+apk add --allow-untrusted luci-i18n-airoha-manager-zh-cn-*.apk
+```
+
+第二条是简体中文语言包，只有需要中文界面时才安装；使用英文界面只需第一条。
+
+安装完成后，菜单会出现在 **服务 → Airoha管理中心**。postinst 会自动启用并启动 `fan` 与 `npu-jitter` 两个服务、重载 rpcd，并清理 LuCI 缓存。若菜单没有立即出现，刷新页面或重新登录即可。
+
+### 方式二：从源码编译
+
+**在 OpenWrt 源码树中编译**
+
+```sh
+cd openwrt
+./scripts/feeds update -a
+./scripts/feeds install -a
+git clone https://github.com/Arthur97172/luci-app-airoha-manager.git package/luci-app-airoha-manager
+make menuconfig   # LuCI → Applications → luci-app-airoha-manager
+make package/luci-app-airoha-manager/compile V=s
+```
+
+编译产物位于 `bin/packages/<架构>/base/`，按方式一安装即可。
+
+**使用 OpenWrt SDK 编译**
+
+使用 OpenWrt SDK（`openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64`）：
+
+```sh
+bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64
+```
+
+脚本会把本仓库软链接进 SDK 的 `package/` 目录，启用 `CONFIG_PACKAGE_luci-app-airoha-manager=m`，然后编译主包与中文语言包，产物同样位于 `bin/packages/<架构>/base/`。
+
+> `luci-i18n-*` 在 `luci.mk` 中被声明为 `HIDDEN`，其 kconfig 符号没有 prompt，写进 `.config` 会在下一次 kconfig 运行时被静默丢弃；而设置 `CONFIG_LUCI_LANG_zh_Hans` 又会连带打开其他所有已选 LuCI 应用的中文翻译。因此脚本是在 make 命令行上传该符号，只影响本次调用。
+
 ## 功能简介
 
 三个标签页共用一个 rpcd 后端 `luci.airoha_manager`（共 34 个方法），因此只需要一条 ACL 授权、一份硬件访问代码。
@@ -54,33 +96,6 @@
 - Airoha 目标平台（`@TARGET_airoha`，即 AN7581 / W1700K 一类设备）
 - 依赖 `luci-base`、`kmod-br-netfilter`、`luci-compat`，由软件包自动安装
 - 风扇控制页需要 NCT7802 硬件监控芯片
-
-## 安装方法
-
-### 方式一：apk 安装（推荐）
-
-把编译好的 `.apk` 传到设备上（例如 `/tmp`），然后执行：
-
-```sh
-apk add --allow-untrusted luci-app-airoha-manager-*.apk
-apk add --allow-untrusted luci-i18n-airoha-manager-zh-cn-*.apk
-```
-
-第二条是简体中文语言包，只有需要中文界面时才安装；使用英文界面只需第一条。
-
-安装完成后，菜单会出现在 **服务 → Airoha管理中心**。postinst 会自动启用并启动 `fan` 与 `npu-jitter` 两个服务、重载 rpcd，并清理 LuCI 缓存。若菜单没有立即出现，刷新页面或重新登录即可。
-
-### 方式二：从源码编译
-
-使用 OpenWrt SDK（`openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64`）：
-
-```sh
-bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64
-```
-
-脚本会把本仓库软链接进 SDK 的 `package/` 目录，启用 `CONFIG_PACKAGE_luci-app-airoha-manager=m`，然后编译主包与中文语言包，产物位于 `bin/packages/<架构>/base/`。
-
-> `luci-i18n-*` 在 `luci.mk` 中被声明为 `HIDDEN`，其 kconfig 符号没有 prompt，写进 `.config` 会在下一次 kconfig 运行时被静默丢弃；而设置 `CONFIG_LUCI_LANG_zh_Hans` 又会连带打开其他所有已选 LuCI 应用的中文翻译。因此脚本是在 make 命令行上传该符号，只影响本次调用。
 
 ## 目录结构
 

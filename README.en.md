@@ -6,6 +6,48 @@
 
 The interface language follows LuCI: English when LuCI runs in English, Simplified Chinese when it runs in Simplified Chinese. The Chinese interface comes from the separate `luci-i18n-airoha-manager-zh-cn` translation package, which builds and installs on its own.
 
+## Installation
+
+### Option 1: install with apk (recommended)
+
+Copy the built `.apk` files to the device (into `/tmp`, for example), then run:
+
+```sh
+apk add --allow-untrusted luci-app-airoha-manager-*.apk
+apk add --allow-untrusted luci-i18n-airoha-manager-zh-cn-*.apk
+```
+
+The second package is the Simplified Chinese translation; install it only if you want a Chinese interface. The first one alone gives you English.
+
+The menu entry then appears under **Services → Airoha Manager**. The post-install script enables and starts the `fan` and `npu-jitter` services, reloads rpcd and clears the LuCI caches. If the menu does not show up straight away, refresh the page or log in again.
+
+### Option 2: build from source
+
+**In an OpenWrt source tree**
+
+```sh
+cd openwrt
+./scripts/feeds update -a
+./scripts/feeds install -a
+git clone https://github.com/Arthur97172/luci-app-airoha-manager.git package/luci-app-airoha-manager
+make menuconfig   # LuCI → Applications → luci-app-airoha-manager
+make package/luci-app-airoha-manager/compile V=s
+```
+
+The artifacts land in `bin/packages/<arch>/base/`; install them as in Option 1.
+
+**With the OpenWrt SDK**
+
+Using the OpenWrt SDK (`openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64`):
+
+```sh
+bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64
+```
+
+The script links this repository into the SDK's `package/` directory, enables `CONFIG_PACKAGE_luci-app-airoha-manager=m`, then builds the main package and the Chinese translation. The artifacts land in `bin/packages/<arch>/base/` as well.
+
+> `luci.mk` declares every `luci-i18n-*` package `HIDDEN`, so its kconfig symbol carries no prompt and a line written into `.config` is silently discarded on the next kconfig run; setting `CONFIG_LUCI_LANG_zh_Hans` instead would switch on the Chinese translation of every other selected LuCI application. The script therefore passes that one symbol on the make command line, where it affects this invocation only.
+
 ## Features
 
 All three tabs share one rpcd backend, `luci.airoha_manager` (34 methods), so the package needs a single ACL grant and a single copy of the hardware access code.
@@ -54,33 +96,6 @@ Requires an NCT7802 hardware monitoring chip; without one the page reports the d
 - The Airoha target (`@TARGET_airoha`, i.e. AN7581 / W1700K class devices)
 - `luci-base`, `kmod-br-netfilter` and `luci-compat`, pulled in automatically by the package
 - An NCT7802 hardware monitoring chip for the Fan Control page
-
-## Installation
-
-### Option 1: install with apk (recommended)
-
-Copy the built `.apk` files to the device (into `/tmp`, for example), then run:
-
-```sh
-apk add --allow-untrusted luci-app-airoha-manager-*.apk
-apk add --allow-untrusted luci-i18n-airoha-manager-zh-cn-*.apk
-```
-
-The second package is the Simplified Chinese translation; install it only if you want a Chinese interface. The first one alone gives you English.
-
-The menu entry then appears under **Services → Airoha Manager**. The post-install script enables and starts the `fan` and `npu-jitter` services, reloads rpcd and clears the LuCI caches. If the menu does not show up straight away, refresh the page or log in again.
-
-### Option 2: build from source
-
-Using the OpenWrt SDK (`openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64`):
-
-```sh
-bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64
-```
-
-The script links this repository into the SDK's `package/` directory, enables `CONFIG_PACKAGE_luci-app-airoha-manager=m`, then builds the main package and the Chinese translation. The artifacts land in `bin/packages/<arch>/base/`.
-
-> `luci.mk` declares every `luci-i18n-*` package `HIDDEN`, so its kconfig symbol carries no prompt and a line written into `.config` is silently discarded on the next kconfig run; setting `CONFIG_LUCI_LANG_zh_Hans` instead would switch on the Chinese translation of every other selected LuCI application. The script therefore passes that one symbol on the make command line, where it affects this invocation only.
 
 ## Layout
 
