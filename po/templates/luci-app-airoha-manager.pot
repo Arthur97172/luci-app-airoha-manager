@@ -289,7 +289,7 @@ msgstr ""
 msgid "Hardware Flow Offloading"
 msgstr ""
 
-msgid "Hardware errors detected on WAN. Check WAN cable or SFP. Latency stats may be misleading."
+msgid "Hardware errors detected on WAN. Check WAN cable or transceiver. Latency stats may be misleading."
 msgstr ""
 
 msgid "Healthy"

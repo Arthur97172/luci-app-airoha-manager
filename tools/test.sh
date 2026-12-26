@@ -305,6 +305,107 @@ fi
 rm -f /tmp/luci-airoha-manager.*.json /tmp/luci-airoha-manager.*.json.lock
 
 # --------------------------------------------------------------------------
+head_ "Backend: WAN health and error alert behaviour"
+
+WANBIN="$WORK/bin-wan"
+mkdir -p "$WANBIN"
+cat > "$WANBIN/ubus" <<'EOF'
+#!/bin/sh
+case "$*" in
+	*"network.interface.wan status"*) printf '%s\n' '{"up":true,"l3_device":"wan","uptime":123}' ;;
+	*) printf '{}\n' ;;
+esac
+EOF
+cat > "$WANBIN/jsonfilter" <<'EOF'
+#!/bin/sh
+expr=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-e) expr="$2"; shift 2 ;;
+		-i) shift 2 ;;
+		*) shift ;;
+	esac
+done
+exec python3 -c 'import json,sys
+expr=sys.argv[1]
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for k in expr.lstrip("@.").split("."):
+    d=d.get(k) if isinstance(d,dict) else None
+if d is None:
+    sys.exit(0)
+if isinstance(d,bool):
+    print("true" if d else "false")
+else:
+    print(d)' "$expr"
+EOF
+# TX bytes are one digit shorter than RX bytes here, so iproute2 pads the TX
+# row with an extra leading space to line the columns up.
+cat > "$WANBIN/ip" <<'EOF'
+#!/bin/sh
+cat <<'IPOUT'
+3: wan: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP mode DEFAULT group default qlen 1000
+    link/ether 00:58:28:22:67:f8 brd ff:ff:ff:ff:ff:ff
+    RX:   bytes  packets errors dropped  missed   mcast
+    26690707761 22612095    895     895       0   39431
+    TX:   bytes  packets errors dropped carrier collsns
+     3546386771 13449494      0       0       0       0
+IPOUT
+EOF
+chmod 755 "$WANBIN/ubus" "$WANBIN/jsonfilter" "$WANBIN/ip"
+
+o=$(PATH="$WANBIN:$PATH_FULL" timeout 30 "$WORK/root/backend" call getWanHealth </dev/null 2>/dev/null)
+chk "getWanHealth parses aligned RX/TX bytes" "26690707761|3546386771" \
+	"$(printf '%s' "$o" | jq_ 'str(d["rx_bytes"])+"|"+str(d["tx_bytes"])')"
+chk "getWanHealth reports WAN error counters" "895|0|895|0" \
+	"$(printf '%s' "$o" | jq_ 'str(d["rx_errors"])+"|"+str(d["tx_errors"])+"|"+str(d["rx_dropped"])+"|"+str(d["tx_dropped"])')"
+
+WANSYS="$WORK/sys/class/net"
+mkdir -p "$WANSYS/wan/statistics"
+WANSTATE="/tmp/luci-airoha-manager.wan-errors.prev"
+rm -f "$WANSTATE" /tmp/luci-airoha-manager.wan-errors.prev.*
+
+set_wan_counts() {
+	printf '%s\n' "$1" > "$WANSYS/wan/statistics/rx_errors"
+	printf '%s\n' "$2" > "$WANSYS/wan/statistics/tx_errors"
+}
+wan_conflict_call() {
+	PATH="$WANBIN:$PATH_FULL" LUCI_AIROHA_SYSFS_NET="$WANSYS" \
+		timeout 30 "$WORK/root/backend" call getConflictAlerts </dev/null 2>/dev/null
+}
+physical_alert_count() {
+	jq_ 'sum(1 for a in d["alerts"] if a["id"]=="physical_bottleneck")'
+}
+physical_alert_msg() {
+	jq_ 'next((a["message"] for a in d["alerts"] if a["id"]=="physical_bottleneck"), "")'
+}
+
+set_wan_counts 895 0
+o=$(wan_conflict_call)
+chk "first WAN error sample is a baseline, not an alert" "0" "$(printf '%s' "$o" | physical_alert_count)"
+o=$(wan_conflict_call)
+chk "unchanged historical rx_errors does not alert" "0" "$(printf '%s' "$o" | physical_alert_count)"
+set_wan_counts 900 0
+o=$(wan_conflict_call)
+chk "new rx_errors raise the physical bottleneck alert" "1" "$(printf '%s' "$o" | physical_alert_count)"
+msg=$(printf '%s' "$o" | physical_alert_msg)
+case "$msg" in
+	*"5 new rx_errors"*) ok "physical bottleneck alert reports the delta (5 new rx_errors)" ;;
+	*) bad "physical bottleneck alert reports the delta (5 new rx_errors)" "$msg" ;;
+esac
+o=$(wan_conflict_call)
+chk "alert clears when no new errors arrive" "0" "$(printf '%s' "$o" | physical_alert_count)"
+set_wan_counts 0 0
+o=$(wan_conflict_call)
+chk "counter reset (reboot/interface restart) does not alert" "0" "$(printf '%s' "$o" | physical_alert_count)"
+set_wan_counts 2 0
+o=$(wan_conflict_call)
+chk "errors after a reset are counted from the new baseline" "1" "$(printf '%s' "$o" | physical_alert_count)"
+rm -f "$WANSTATE" /tmp/luci-airoha-manager.wan-errors.prev.*
+
+# --------------------------------------------------------------------------
 head_ "Views: syntax and i18n hygiene"
 
 for f in npu flowsense fan_status fan_settings; do
@@ -329,6 +430,49 @@ done
 chk "view directory holds exactly 4 views" \
 	"fan_settings.js fan_status.js flowsense.js npu.js" \
 	"$(ls "$VIEWS" | sort | tr '\n' ' ' | sed 's/ $//')"
+
+head_ "Views: FlowSense WAN error delta"
+cat > "$WORK/compass-test.js" <<'NODE'
+'use strict';
+var fs = require('fs');
+var src = fs.readFileSync(process.argv[2], 'utf8');
+src = src.replace('return view.extend({', 'var __def = view.extend({');
+src += '\nreturn { compassState: compassState };\n';
+var fn = new Function('view', 'poll', 'rpc', 'ui', 'E', 'L', 'dom', '_', src);
+var mod = fn(
+	{ extend: function(x) { return x; } },
+	{ add: function() {} },
+	{ declare: function() { return function() { return Promise.resolve({}); }; } },
+	{}, function() {}, function(f) { return f; }, {},
+	function(s) { return s; }
+);
+var compassState = mod.compassState;
+function call(wan) { return compassState({}, {}, {}, wan, {}, {}, 'router'); }
+
+call({});
+var b = call({ available: true, rx_errors: 895, tx_errors: 0 });
+if (b.eastAlarm) {
+	console.error('historical 895 rx_errors tripped the alarm after the empty initial render');
+	process.exit(1);
+}
+var c = call({ available: true, rx_errors: 897, tx_errors: 0 });
+if (!c.eastAlarm || c.errCount !== 2) {
+	console.error('new rx_errors not detected: ' + JSON.stringify(c));
+	process.exit(1);
+}
+var d = call({ available: true, rx_errors: 897, tx_errors: 0 });
+if (d.eastAlarm) {
+	console.error('alarm did not clear on unchanged counters');
+	process.exit(1);
+}
+console.log('ok');
+NODE
+if node "$WORK/compass-test.js" "$VIEWS/flowsense.js" >/dev/null 2>"$WORK/compass-test.err"; then
+	ok "compass alarms on new WAN errors only, never on cumulative history"
+else
+	bad "compass alarms on new WAN errors only, never on cumulative history" \
+		"$(head -3 "$WORK/compass-test.err")"
+fi
 
 # --------------------------------------------------------------------------
 head_ "Menu and ACL descriptors"

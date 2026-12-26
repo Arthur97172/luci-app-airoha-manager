@@ -14,6 +14,7 @@ var _prevWifiRetry   = {};    // keyed by band_idx: {tx_packets, tx_retries}
 var _maxWifiThroughput = 1000; // legacy; superseded by per-band maxMbps in bandInfo
 var _prevEthBytes    = {};    // iface -> {tx, rx, time}
 var _maxEthMbps      = {};    // iface -> peak Mbps seen; grows, never shrinks
+var _prevWanErrors   = null;  // cumulative WAN rx+tx errors from the previous sample
 
 /* ── RPC Declarations ── */
 var callGetOverview     = rpc.declare({ object: 'luci.airoha_manager', method: 'getOverview' });
@@ -574,7 +575,7 @@ var CONFLICT_ALERTS = {
 	},
 	physical_bottleneck: {
 		title: _('Physical Bottleneck'),
-		message: _('Hardware errors detected on WAN. Check WAN cable or SFP. Latency stats may be misleading.')
+		message: _('Hardware errors detected on WAN. Check WAN cable or transceiver. Latency stats may be misleading.')
 	},
 	npu_bypass_latency: {
 		title: _('NPU Bypass Detected'),
@@ -679,8 +680,16 @@ function compassState(bypass, hwBuf, jitter, wan, wifi, bridge, mode) {
 	// wbDelta holds per-band signal data; stored in cs so both render paths share it.
 	var wbDelta = [];
 	if (mode === 'router') {
-		errCount = (wan.rx_errors||0) + (wan.tx_errors||0);
-		eastAlarm = errCount > 0;
+		// WAN error counters are lifetime totals since boot/link-up: a non-zero
+		// value may be historical and is not by itself an alarm.  Only a rise
+		// since the previous sample triggers the alarm.
+		if (wan && (typeof wan.rx_errors === 'number' || typeof wan.tx_errors === 'number')) {
+			var totalWanErrors = (wan.rx_errors||0) + (wan.tx_errors||0);
+			if (_prevWanErrors !== null && totalWanErrors >= _prevWanErrors)
+				errCount = totalWanErrors - _prevWanErrors;
+			_prevWanErrors = totalWanErrors;
+			eastAlarm = errCount > 0;
+		}
 	} else {
 		// AP mode: use per-station RSSI from iw station dump (signal avg field).
 		// min_signal = worst (lowest dBm) station on that band — most meaningful
@@ -1275,7 +1284,7 @@ function renderCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode) {
 	var eastVal, eastSub;
 	if (mode === 'router') {
 		eastVal = cs.eastAlarm ? cs.errCount+' '+_('ERROR')+(cs.errCount>1?'S':'') : _('CLEAN');
-		eastSub = _('RX errors')+': '+(wan.rx_errors||0)+'  '+_('TX errors')+': '+(wan.tx_errors||0);
+		eastSub = _('RX errors')+': '+(wan.rx_errors||0)+'  '+_('TX errors')+': '+(wan.tx_errors||0)+'  Δ: '+cs.errCount;
 	} else {
 		var ws = cs.worstSignal;
 		eastVal = cs.wbDelta.length === 0 ? _('NO CLIENTS')
@@ -1346,7 +1355,7 @@ function updateCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode) {
 	if (mode === 'router') {
 		setCard(divs[1], cs.eastAlarm?cs.errCount+' '+_('ERROR')+(cs.errCount>1?'S':''):_('CLEAN'),
 			cs.eastColor,
-			_('RX errors')+': '+(wan.rx_errors||0)+'  '+_('TX errors')+': '+(wan.tx_errors||0));
+			_('RX errors')+': '+(wan.rx_errors||0)+'  '+_('TX errors')+': '+(wan.tx_errors||0)+'  Δ: '+cs.errCount);
 	} else {
 		var ws2 = cs.worstSignal;
 		var bnames2 = ['2.4G','5G','6G'];

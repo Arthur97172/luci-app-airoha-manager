@@ -290,8 +290,8 @@ msgstr "已启用硬件卸载，但 ISP 延迟偏高。硬件加速可能会跳�
 msgid "Hardware Flow Offloading"
 msgstr "硬件流卸载"
 
-msgid "Hardware errors detected on WAN. Check WAN cable or SFP. Latency stats may be misleading."
-msgstr "WAN 检测到硬件错误。请检查 WAN 网线或 SFP 模块。延迟统计可能不准确。"
+msgid "Hardware errors detected on WAN. Check WAN cable or transceiver. Latency stats may be misleading."
+msgstr "WAN 检测到硬件错误。请检查 WAN 网线或收发器。延迟统计可能不准确。"
 
 msgid "Healthy"
 msgstr "健康"
