@@ -101,20 +101,34 @@ for blk in conffiles postinst prerm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.2' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.3' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
 done
 
-# PKG_RELEASE is incremented by every commit, so pinning a value here would
-# fail the suite on each one. Check the shape the convention calls for instead:
-# a single digit, since r10 rolls over into PKG_VERSION and resets this to 1.
-rel=$(sed -n 's/^PKG_RELEASE:=\(.*\)$/\1/p' "$MAKEFILE")
-case "$rel" in
-[1-9]) ok "Makefile declares PKG_RELEASE:=$rel (1-9; r10 rolls into PKG_VERSION)" ;;
-*)     bad "PKG_RELEASE is a single digit 1-9" "got '$rel'" ;;
+# Versioning uses bare semantic versions (1.0.3, 1.0.4, ... 1.0.9, 1.1.0).
+# luci.mk defaults PKG_RELEASE to 1 and appends -r<release> whenever it is
+# non-empty, so PKG_RELEASE has to be explicitly defined as empty.
+ver=$(sed -n 's/^PKG_VERSION:=\(.*\)$/\1/p' "$MAKEFILE")
+case "$ver" in
+[0-9]*.[0-9]*.[0-9]*)
+	case "$ver" in
+	*-r*) bad "PKG_VERSION has no -rN suffix" "got '$ver'" ;;
+	*)    ok "Makefile declares bare PKG_VERSION:=$ver" ;;
+	esac ;;
+*) bad "PKG_VERSION is a bare x.y.z version" "got '$ver'" ;;
 esac
+if grep -q '^PKG_RELEASE:=' "$MAKEFILE"; then
+	rel=$(sed -n 's/^PKG_RELEASE:=\(.*\)$/\1/p' "$MAKEFILE" | head -1)
+	if [ -z "$rel" ]; then
+		ok "Makefile defines PKG_RELEASE empty (no -rN suffix)"
+	else
+		bad "Makefile defines PKG_RELEASE empty" "got '$rel'"
+	fi
+else
+	bad "Makefile defines PKG_RELEASE empty" "missing PKG_RELEASE:= (luci.mk defaults to 1)"
+fi
 
 # --------------------------------------------------------------------------
 head_ "Backend: structure and syntax"
@@ -605,13 +619,13 @@ head_ "Artifact: built package contents"
 APKBIN="$SDK/staging_dir/host/bin/apk"
 I18N=$(ls -t "$SDK"/bin/packages/*/base/luci-i18n-airoha-manager-zh-cn-*.apk 2>/dev/null | head -1)
 
-# bin/packages keeps every build it has produced -- an old r9 sitting next to
-# the r2 just built -- and "ls | head -1" takes whichever name sorts first,
+# bin/packages keeps every build it has produced -- an old build sitting next
+# to the fresh one -- and "ls | head -1" takes whichever name sorts first,
 # which is the oldest version, so these checks used to unpack a package that
 # predates the source tree and report PASS for it. Take the newest build whose
 # own metadata carries the version this Makefile would produce, read out of
 # the package rather than off the filename, and skip when there is none.
-want="$(sed -n 's/^PKG_VERSION:=\(.*\)$/\1/p' "$MAKEFILE")-r$(sed -n 's/^PKG_RELEASE:=\(.*\)$/\1/p' "$MAKEFILE")"
+want="$(sed -n 's/^PKG_VERSION:=\(.*\)$/\1/p' "$MAKEFILE")"
 APK=""
 if [ -x "$APKBIN" ]; then
 	for f in $(ls -t "$SDK"/bin/packages/*/base/luci-app-airoha-manager-*.apk 2>/dev/null); do

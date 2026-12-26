@@ -120,7 +120,7 @@ tools/check-i18n.js                               translation consistency check
 
 ## Versioning
 
-Each commit increments `PKG_RELEASE` (`1.0.0-r1` through `r9`). At `r10` the last digit of `PKG_VERSION` is incremented (`1.0.0` → `1.0.1`) and `PKG_RELEASE` resets to `1`.
+Each commit increments the patch version of `PKG_VERSION` (`1.0.3` → `1.0.4` → … → `1.0.9` → `1.1.0`); there is no `-rN` release suffix.
 
 ## Tests
 

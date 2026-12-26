@@ -92,8 +92,7 @@ jobs:
         id: version
         run: |
           VER=$(sed -n 's/^PKG_VERSION:=//p' Makefile | tr -d '[:space:]')
-          REL=$(sed -n 's/^PKG_RELEASE:=//p' Makefile | tr -d '[:space:]')
-          PKGVER="${VER}-r${REL}"
+          PKGVER="${VER}"
           echo "PKGVER=${PKGVER}" >> "$GITHUB_OUTPUT"
           echo "包版本：${PKGVER}"
 
