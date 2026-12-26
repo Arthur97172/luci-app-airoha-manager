@@ -20,7 +20,7 @@ jobs:
       matrix:
         include:
           - artifact: apk
-            sdk_url: https://downloads.openwrt.org/snapshots/targets/airoha/an7581/openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64.tar.zst
+            sdk_url: https://downloads.openwrt.org/snapshots/targets/airoha/an7581/openwrt-sdk-airoha-an7581_gcc-15.3.0_musl.Linux-x86_64.tar.zst
             pkg_ext: apk
 
     steps:
