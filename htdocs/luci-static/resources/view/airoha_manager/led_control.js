@@ -25,10 +25,10 @@ var ledCSS = '\
 .led-control .cbi-section>h3{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:700;letter-spacing:.2px;margin:0 0 14px;padding:0 0 12px;border-bottom:1px solid var(--fan-border);color:var(--fan-text)}\
 .led-control .cbi-section>h3:before{content:"";display:block;width:5px;height:20px;border-radius:99px;background:linear-gradient(180deg,var(--fan-blue),var(--fan-green));box-shadow:0 0 12px rgba(0,200,255,.25)}\
 .led-control .cbi-section-descr{color:var(--fan-muted);font-size:12px;line-height:1.6;margin:-4px 0 12px}\
-.led-control .cbi-value{display:grid;grid-template-columns:minmax(180px,.72fr) minmax(260px,1.28fr);align-items:center;gap:4px 16px;border-bottom:1px solid var(--fan-border);padding:12px 0;margin:0}\
+.led-control .cbi-value{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:4px 12px;border-bottom:1px solid var(--fan-border);padding:12px 0;margin:0}\
 .led-control .cbi-value:last-child{border-bottom:0}\
-.led-control .cbi-value-title{grid-column:1;grid-row:1;width:auto;max-width:100%;padding:0;color:var(--fan-text);font-size:13px;font-weight:600;line-height:20px}\
-.led-control .cbi-value-description{grid-column:2;grid-row:2;display:block;padding:0;color:var(--fan-muted);font-size:11px;font-weight:400;line-height:1.45;margin:0}\
+.led-control .cbi-value-title{grid-column:1;grid-row:1;width:auto;max-width:100%;padding:0;text-align:left;color:var(--fan-text);font-size:13px;font-weight:600;line-height:20px}\
+.led-control .cbi-value-description{grid-column:1/-1;grid-row:2;display:block;padding:0;text-align:left;color:var(--fan-muted);font-size:11px;font-weight:400;line-height:1.45;margin:0}\
 .led-control .cbi-value-field{display:contents}\
 .led-control .cbi-value-field>.cbi-checkbox{grid-column:2;grid-row:1;height:20px;min-height:0;align-items:center;justify-content:flex-start}\
 .led-control .cbi-value-field input:not([type="checkbox"]):not([type="radio"]){width:100%;box-sizing:border-box;min-height:38px;padding:8px 11px;border:1px solid var(--fan-border);border-radius:7px;background:var(--fan-input-bg);color:var(--fan-text);font-size:13px;transition:border-color .18s,box-shadow .18s,background .18s}\

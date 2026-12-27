@@ -104,7 +104,7 @@ for blk in conffiles postinst prerm postrm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.0' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.1' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -833,14 +833,17 @@ if (!/\.led-control \.cbi-value-field input\[type="checkbox"\]:checked\{[^}]*bac
 // Labels and their checkboxes share row 1 of the row grid: the title and the
 // 20px checkbox line box are both 20px tall with no theme padding, and the
 // field wrapper dissolves into the row grid so both become direct items.
-if (!/\.led-control \.cbi-value-title\{[^}]*grid-column:1;grid-row:1[^}]*padding:0[^}]*line-height:20px/.test(css))
-	throw new Error('title does not sit on row 1 at the checkbox line height');
+// Desktop rows hug the left edge; the description sits below across both.
+if (!/\.led-control \.cbi-value\{[^}]*grid-template-columns:auto minmax\(0,1fr\)/.test(css))
+	throw new Error('desktop rows do not shrink-wrap the label and checkbox');
+if (!/\.led-control \.cbi-value-title\{[^}]*grid-column:1;grid-row:1[^}]*padding:0[^}]*text-align:left[^}]*line-height:20px/.test(css))
+	throw new Error('title does not sit left-aligned on row 1 at the checkbox line height');
 if (!/\.led-control \.cbi-value-field\{display:contents\}/.test(css))
 	throw new Error('field wrapper still keeps the checkbox out of the row grid');
 if (!/\.led-control \.cbi-value-field>\.cbi-checkbox\{[^}]*grid-column:2;grid-row:1;height:20px;min-height:0;align-items:center/.test(css))
 	throw new Error('checkbox line box is not aligned with the title on row 1');
-if (!/\.led-control \.cbi-value-description\{grid-column:2;grid-row:2;display:block;padding:0/.test(css))
-	throw new Error('description does not sit below the checkbox row');
+if (!/\.led-control \.cbi-value-description\{grid-column:1\/-1;grid-row:2;display:block;padding:0;text-align:left/.test(css))
+	throw new Error('description does not sit left-aligned below the checkbox row');
 if (/@media\(max-width:640px\)\{[^@]*\.led-control \.cbi-value\{display:block/.test(css))
 	throw new Error('mobile rule stacks the checkbox below the title');
 if (!/@media\(max-width:640px\)\{[^@]*\.led-control \.cbi-value\{grid-template-columns:minmax\(0,1fr\) auto/.test(css))
