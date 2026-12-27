@@ -1,4 +1,5 @@
 'use strict';
+'require baseclass';
 
 /*
  * Shared UI layer for the airoha-manager views.
@@ -556,7 +557,7 @@ function alert(title, message, opts) {
 	});
 }
 
-return {
+return baseclass.extend({
 	themeCSS: themeCSS,
 	install: install,
 	onThemeChange: onThemeChange,
@@ -566,4 +567,4 @@ return {
 	dialog: showDialog,
 	prompt: prompt,
 	alert: alert
-};
+});

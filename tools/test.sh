@@ -66,6 +66,7 @@ for f in LICENSE Makefile \
          htdocs/luci-static/resources/view/airoha_manager/flowsense.js \
          htdocs/luci-static/resources/view/airoha_manager/fan_status.js \
          htdocs/luci-static/resources/view/airoha_manager/fan_settings.js \
+         htdocs/luci-static/resources/airoha_manager/ui.js \
          htdocs/luci-static/resources/view/airoha_manager/led_control.js \
          po/templates/luci-app-airoha-manager.pot \
          po/zh_Hans/luci-app-airoha-manager.po \
@@ -104,7 +105,7 @@ for blk in conffiles postinst prerm postrm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.3' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.4' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -769,6 +770,67 @@ done
 chk "view directory holds exactly 5 views" \
 	"fan_settings.js fan_status.js flowsense.js led_control.js npu.js" \
 	"$(ls "$VIEWS" | sort | tr '\n' ' ' | sed 's/ $//')"
+
+head_ "Views: shared UI module loading"
+cat > "$WORK/ui-module-test.js" <<'NODE'
+'use strict';
+var fs = require('fs');
+var src = fs.readFileSync(process.argv[2], 'utf8');
+
+// LuCI's loader turns quoted leading directives into factory arguments and
+// requires the module factory to return a baseclass subclass. A plain object
+// here makes every view fail with "factory yields invalid constructor".
+var lines = src.split('\n');
+var deps = [];
+for (var i = 0; i < lines.length; i++) {
+	var line = lines[i].trim();
+	if (!line) continue;
+	var m = /^["'](use strict|require [^"']+)["'];?$/.exec(line);
+	if (!m) break;
+	if (m[1].slice(0, 8) === 'require ') {
+		var spec = m[1].slice(8).trim();
+		var parts = spec.split(/\s+as\s+/);
+		deps.push({ name: parts[0], alias: parts[1] || parts[0].replace(/[^a-zA-Z0-9_]/g, '_') });
+	}
+}
+if (!deps.some(function(d) { return d.name === 'baseclass'; }))
+	throw new Error('ui.js does not require baseclass like a LuCI class module');
+
+function BaseClass() {}
+BaseClass.extend = function(props) {
+	function SubClass() {}
+	SubClass.prototype = Object.create(BaseClass.prototype);
+	Object.keys(props).forEach(function(k) { SubClass.prototype[k] = props[k]; });
+	return SubClass;
+};
+BaseClass.isSubclass = function(value) {
+	return typeof value === 'function' && value.prototype instanceof BaseClass;
+};
+
+var factoryArgs = ['window', 'document', 'L'];
+var factoryVals = [{}, {}, {}];
+deps.forEach(function(d) {
+	factoryArgs.push(d.alias);
+	factoryVals.push(d.name === 'baseclass' ? BaseClass : {});
+});
+var factory = Function.apply(null, factoryArgs.concat(src));
+var ctor = factory.apply(null, factoryVals);
+if (!BaseClass.isSubclass(ctor))
+	throw new Error('ui.js factory yields invalid constructor (plain object instead of baseclass subclass)');
+var amui = new ctor();
+['install', 'onThemeChange', 'statusHeader', 'dialog', 'prompt', 'alert'].forEach(function(fn) {
+	if (typeof amui[fn] !== 'function') throw new Error('ui module is missing method ' + fn);
+});
+if (typeof amui.themeCSS !== 'string' || amui.themeCSS.indexOf('--soc-card-bg') < 0)
+	throw new Error('ui module is missing themeCSS');
+console.log('ok');
+NODE
+if node "$WORK/ui-module-test.js" "$SRC/htdocs/luci-static/resources/airoha_manager/ui.js" >/dev/null 2>"$WORK/ui-module-test.err"; then
+	ok "shared UI module is a valid LuCI baseclass factory"
+else
+	bad "shared UI module is a valid LuCI baseclass factory" \
+		"$(head -3 "$WORK/ui-module-test.err")"
+fi
 
 head_ "Views: LED control"
 cat > "$WORK/led-view-test.js" <<'NODE'
