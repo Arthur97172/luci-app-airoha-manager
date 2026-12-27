@@ -93,7 +93,7 @@ inc=$(grep -n '^include \$(TOPDIR)/feeds/luci/luci.mk' "$MAKEFILE" | cut -d: -f1
 chk "exactly one include of luci.mk" "1" "$(grep -c '^include \$(TOPDIR)/feeds/luci/luci.mk' "$MAKEFILE")"
 chk "luci.mk is the last include" "1" "$(grep -n '^include ' "$MAKEFILE" | tail -1 | cut -d: -f1 | grep -qx "$inc" && echo 1 || echo 0)"
 
-for blk in conffiles postinst prerm; do
+for blk in conffiles postinst prerm postrm; do
 	ln=$(grep -n "^define Package/\$(LUCI_NAME)/$blk\$" "$MAKEFILE" | cut -d: -f1)
 	if [ -z "$ln" ]; then
 		bad "Package/\$(LUCI_NAME)/$blk is defined"
@@ -104,7 +104,7 @@ for blk in conffiles postinst prerm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.4' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.5' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -548,6 +548,127 @@ if [ -f "$WORK/etc/config/ledcontrol" ]; then ok "uci-defaults creates /etc/conf
 else bad "uci-defaults creates /etc/config/ledcontrol"; fi
 
 # --------------------------------------------------------------------------
+head_ "Uninstall: config cleanup and logout"
+
+# Extract the real postrm block from the Makefile, undo make's "$$" escaping,
+# and relocate every device path into the temp tree so the script runs against
+# fixtures instead of this host.
+POSTRM="$WORK/postrm.sh"
+awk '/^define Package\/\$\(LUCI_NAME\)\/postrm$/ { f=1; next } f && /^endef$/ { exit } f' "$MAKEFILE" |
+	sed 's/\$\$/$/g' > "$POSTRM"
+if [ -s "$POSTRM" ]; then ok "extracted postrm block ($(wc -l < "$POSTRM") lines)"
+else bad "extracted postrm block"; fi
+
+sed -i \
+	-e "s#/etc/config/#$WORK/postrm/etc/config/#g" \
+	-e "s#/var/run/rpcd/sessions#$WORK/postrm/var/run/rpcd/sessions#g" \
+	-e "s#/tmp/luci-#$WORK/postrm/tmp/luci-#g" \
+	-e "s#/etc/init.d/rpcd#$WORK/bin-postrm/rpcd-init#g" \
+	"$POSTRM"
+
+for sh in dash busybox\ ash; do
+	if [ "$sh" = "dash" ]; then
+		if dash -n "$POSTRM" 2>/dev/null; then ok "dash -n postrm"; else bad "dash -n postrm"; fi
+	else
+		if busybox ash -n "$POSTRM" 2>/dev/null; then ok "ash -n postrm"; else bad "ash -n postrm"; fi
+	fi
+done
+
+mkdir -p "$WORK/bin-postrm"
+cat > "$WORK/bin-postrm/ubus" <<'EOF'
+#!/bin/sh
+if [ "$*" = "call session list" ]; then
+	printf '{\n\t"ubus_rpc_session": "00000000000000000000000000000000",\n\t"timeout": 0,\n\t"data": {\n\t\t"ubus_rpc_session": "ffffffffffffffffffffffffffffffff"\n\t}\n}\n'
+	printf '{\n\t"ubus_rpc_session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",\n\t"timeout": 3600,\n\t"data": {}\n}\n'
+	printf '{\n\t"ubus_rpc_session": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",\n\t"timeout": 3600,\n\t"data": {}\n}\n'
+elif [ "$1" = "call" ] && [ "$2" = "session" ] && [ "$3" = "destroy" ]; then
+	printf '%s\n' "$*" >> "$POSTRM_LOG"
+fi
+EOF
+cat > "$WORK/bin-postrm/rpcd-init" <<'EOF'
+#!/bin/sh
+printf 'rpcd %s\n' "$*" >> "$POSTRM_LOG"
+EOF
+chmod 755 "$WORK/bin-postrm/ubus" "$WORK/bin-postrm/rpcd-init"
+
+POSTRM_LOG="$WORK/postrm.log"
+setup_postrm_state() {
+	rm -rf "$WORK/postrm"
+	mkdir -p "$WORK/postrm/etc/config" \
+		"$WORK/postrm/var/run/rpcd/sessions" \
+		"$WORK/postrm/tmp/luci-sessions" \
+		"$WORK/postrm/tmp/luci-modulecache"
+	for c in fan ledcontrol npu-monitor system; do
+		: > "$WORK/postrm/etc/config/$c"
+	done
+	: > "$WORK/postrm/var/run/rpcd/sessions/alive"
+	: > "$WORK/postrm/tmp/luci-sessions/old"
+	: > "$WORK/postrm/tmp/luci-indexcache.123"
+	: > "$WORK/postrm/tmp/luci-modulecache/x"
+	: > "$POSTRM_LOG"
+}
+
+for sh in dash "$WORK/ash"; do
+	label=$(basename "$sh")
+	setup_postrm_state
+	IPKG_INSTROOT= POSTRM_LOG="$POSTRM_LOG" PATH="$WORK/bin-postrm:$PATH" \
+		"$sh" "$POSTRM" >/dev/null 2>&1
+	chk "$label postrm exits 0" "0" "$?"
+
+	missing=""
+	for c in fan ledcontrol npu-monitor; do
+		[ -f "$WORK/postrm/etc/config/$c" ] && missing="$missing $c"
+	done
+	chk "$label postrm removes /etc/config/fan|ledcontrol|npu-monitor" "" "$missing"
+	if [ -f "$WORK/postrm/etc/config/system" ]; then ok "$label postrm keeps unrelated /etc/config/system"
+	else bad "$label postrm keeps unrelated /etc/config/system"; fi
+
+	if [ ! -e "$WORK/postrm/var/run/rpcd/sessions/alive" ] && \
+	   [ ! -e "$WORK/postrm/tmp/luci-sessions/old" ] && \
+	   [ ! -e "$WORK/postrm/tmp/luci-indexcache.123" ] && \
+	   [ ! -e "$WORK/postrm/tmp/luci-modulecache" ]; then
+		ok "$label postrm clears session files and LuCI caches"
+	else
+		bad "$label postrm clears session files and LuCI caches"
+	fi
+
+	chk "$label postrm destroys every non-default session" "2" \
+		"$(grep -c 'call session destroy' "$POSTRM_LOG")"
+	if grep -q 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$POSTRM_LOG" && \
+	   grep -q 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' "$POSTRM_LOG" && \
+	   ! grep -q '00000000000000000000000000000000' "$POSTRM_LOG" && \
+	   ! grep -q 'ffffffffffffffffffffffffffffffff' "$POSTRM_LOG"; then
+		ok "$label postrm skips default and nested session ids"
+	else
+		bad "$label postrm skips default and nested session ids" "$(cat "$POSTRM_LOG")"
+	fi
+
+	last_destroy=$(grep -n 'call session destroy' "$POSTRM_LOG" | tail -1 | cut -d: -f1)
+	line_reload=$(grep -n '^rpcd reload$' "$POSTRM_LOG" | head -1 | cut -d: -f1)
+	if [ -n "$last_destroy" ] && [ -n "$line_reload" ] && [ "$last_destroy" -lt "$line_reload" ]; then
+		ok "$label postrm reloads rpcd after destroying sessions"
+	else
+		bad "$label postrm reloads rpcd after destroying sessions" \
+			"destroy at ${last_destroy:-none}, reload at ${line_reload:-none}"
+	fi
+
+	# During image build / offline install IPKG_INSTROOT is set: no config or
+	# session changes may happen.
+	setup_postrm_state
+	IPKG_INSTROOT="$WORK/stage" POSTRM_LOG="$POSTRM_LOG" PATH="$WORK/bin-postrm:$PATH" \
+		"$sh" "$POSTRM" >/dev/null 2>&1
+	if [ -f "$WORK/postrm/etc/config/fan" ] && \
+	   [ -f "$WORK/postrm/etc/config/ledcontrol" ] && \
+	   [ -f "$WORK/postrm/etc/config/npu-monitor" ] && \
+	   [ -f "$WORK/postrm/var/run/rpcd/sessions/alive" ] && \
+	   [ ! -s "$POSTRM_LOG" ]; then
+		ok "$label postrm no-ops with IPKG_INSTROOT set"
+	else
+		bad "$label postrm no-ops with IPKG_INSTROOT set" "$(cat "$POSTRM_LOG")"
+	fi
+done
+
+# --------------------------------------------------------------------------
 head_ "Views: syntax and i18n hygiene"
 
 for f in npu flowsense fan_status fan_settings led_control; do
@@ -745,29 +866,36 @@ done
 # Fan Control node itself is a firstchild, so it carries no view.
 chk "menu declares 5 views" "5" "$(jq_ 'sum(1 for v in d.values() if v.get("action",{}).get("type")=="view")' < "$MENU")"
 
+# The whole menu lives under System, not Services.
+chk "no menu nodes remain under admin/services" "0" \
+	"$(jq_ 'sum(1 for k in d if k.startswith("admin/services/"))' < "$MENU")"
+chk "every menu node lives under admin/system/airoha-manager" "" \
+	"$(jq_ '" ".join(k for k in d if not k.startswith("admin/system/airoha-manager"))' < "$MENU")"
+chk "menu declares 7 nodes" "7" "$(jq_ 'len(d)' < "$MENU")"
+
 # The four top-level tabs (the Fan Control sub-tabs are counted separately:
 # the direct children of the menu root, then the children one level below it).
 # Fan Control itself is a firstchild node, so it carries no view.
 chk "fan node is a firstchild" "firstchild" \
-	"$(jq_ 'd["admin/services/airoha-manager/fan"]["action"]["type"]' < "$MENU")"
+	"$(jq_ 'd["admin/system/airoha-manager/fan"]["action"]["type"]' < "$MENU")"
 
 # The four top-level titles are the ones the spec fixes, in the order the menu
 # shows them (the "order" field, not the node name).
 chk "menu tab order and titles" \
 	"NPU Status|FlowSense|Fan Control|LED Control" \
-	"$(jq_ '"|".join(d[k]["title"] for k in sorted([k for k in d if k.startswith("admin/services/airoha-manager/") and k.count("/") == 3], key=lambda k: d[k]["order"]))' < "$MENU")"
+	"$(jq_ '"|".join(d[k]["title"] for k in sorted([k for k in d if k.startswith("admin/system/airoha-manager/") and k.count("/") == 3], key=lambda k: d[k]["order"]))' < "$MENU")"
 
 chk "fan sub-tab order and titles" \
 	"Status|Settings" \
-	"$(jq_ '"|".join(d[k]["title"] for k in sorted([k for k in d if k.startswith("admin/services/airoha-manager/fan/") and k.count("/") == 4], key=lambda k: d[k]["order"]))' < "$MENU")"
+	"$(jq_ '"|".join(d[k]["title"] for k in sorted([k for k in d if k.startswith("admin/system/airoha-manager/fan/") and k.count("/") == 4], key=lambda k: d[k]["order"]))' < "$MENU")"
 
 # The two sub-tabs must resolve to the two halves of the old single view.
 chk "fan sub-tab view paths" \
 	"airoha_manager/fan_status|airoha_manager/fan_settings" \
-	"$(jq_ '"|".join(d[k]["action"]["path"] for k in sorted([k for k in d if k.startswith("admin/services/airoha-manager/fan/")], key=lambda k: d[k]["order"]))' < "$MENU")"
+	"$(jq_ '"|".join(d[k]["action"]["path"] for k in sorted([k for k in d if k.startswith("admin/system/airoha-manager/fan/")], key=lambda k: d[k]["order"]))' < "$MENU")"
 
 chk "LED tab view path and order" "airoha_manager/led_control|4" \
-	"$(jq_ 'd["admin/services/airoha-manager/led"]["action"]["path"] + "|" + str(d["admin/services/airoha-manager/led"]["order"])' < "$MENU")"
+	"$(jq_ 'd["admin/system/airoha-manager/led"]["action"]["path"] + "|" + str(d["admin/system/airoha-manager/led"]["order"])' < "$MENU")"
 
 # Every method the ACL grants must be one the backend declares. A grant for a
 # method that does not exist is a silently dead permission; a method with no
@@ -958,6 +1086,29 @@ else
 		if printf '%s' "$dump" | grep -q "$cmd"; then ok "pre-deinstall runs: $cmd"
 		else bad "pre-deinstall runs: $cmd"; fi
 	done
+
+	# post-deinstall: config cleanup and forcing a logout by destroying the
+	# rpcd sessions before reloading rpcd.
+	dep=$(printf '%s' "$dump" | awk '/^  post-deinstall: \|/{f=1;next} /^  [a-z-]+: \|/{f=0} f')
+	if printf '%s' "$dep" | grep -q 'rm -f /etc/config/fan /etc/config/ledcontrol /etc/config/npu-monitor'; then
+		ok "post-deinstall removes the package config files"
+	else
+		bad "post-deinstall removes the package config files" "$dep"
+	fi
+	if printf '%s' "$dep" | grep -q 'ubus call session list' && \
+	   printf '%s' "$dep" | grep -q 'ubus call session destroy'; then
+		ok "post-deinstall destroys active LuCI sessions"
+	else
+		bad "post-deinstall destroys active LuCI sessions" "$dep"
+	fi
+	last_destroy=$(printf '%s' "$dep" | grep -n 'session destroy' | tail -1 | cut -d: -f1)
+	line_reload=$(printf '%s' "$dep" | grep -n '/etc/init.d/rpcd reload' | head -1 | cut -d: -f1)
+	if [ -n "$last_destroy" ] && [ -n "$line_reload" ] && [ "$last_destroy" -lt "$line_reload" ]; then
+		ok "post-deinstall reloads rpcd after destroying sessions"
+	else
+		bad "post-deinstall reloads rpcd after destroying sessions" \
+			"destroy at ${last_destroy:-none}, reload at ${line_reload:-none}"
+	fi
 
 	dep=$(printf '%s' "$dump" | grep -A4 '^  depends:' | grep -c 'TARGET_airoha')
 	chk "built package carries no @TARGET_airoha runtime dep (build-time only)" "0" "$dep"

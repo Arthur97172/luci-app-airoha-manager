@@ -3,8 +3,8 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_NAME:=luci-app-airoha-manager
-PKG_VERSION:=1.0.4
-# 版本约定：每次提交将补丁版本号 +1（1.0.3 -> 1.0.4 ... -> 1.0.9 -> 1.1.0），
+PKG_VERSION:=1.0.5
+# 版本约定：每次提交将补丁版本号 +1（1.0.4 -> 1.0.5 ... -> 1.0.9 -> 1.1.0），
 # 不使用 -rN 发布后缀。
 #
 # PKG_RELEASE 必须显式留空：luci.mk 里是 PKG_RELEASE?=1，非空时会把包版本
@@ -58,12 +58,13 @@ LUCI_DEPENDS:=+luci-base +kmod-br-netfilter +luci-compat @TARGET_airoha
 # baked into the recipe at include time. An install block written after the
 # include is never expanded: it is dead code, silently ignored.
 #
-# conffiles/postinst/prerm are read by package-pack.mk's BuildPackVariable with
-# an `ifdef` that is likewise evaluated at include time, so they too have to come
-# before the include — otherwise /etc/config/fan, /etc/config/ledcontrol and
-# /etc/config/npu-monitor are not registered as conffiles (the fan mode, LED
-# switches and ping target reset on every upgrade) and the services are never
-# stopped on removal.
+# conffiles/postinst/prerm/postrm are read by package-pack.mk's
+# BuildPackVariable with an `ifdef` that is likewise evaluated at include time,
+# so they too have to come before the include — otherwise /etc/config/fan,
+# /etc/config/ledcontrol and /etc/config/npu-monitor are not registered as
+# conffiles (the fan mode, LED switches and ping target reset on every upgrade),
+# the services are never stopped on removal, and the uninstall cleanup / logout
+# script is never attached.
 #
 # The recipe that actually runs is luci.mk's own: htdocs/ is copied to $(HTDOCS)
 # and root/ to / with a mode-preserving `cp -pR`. File modes in the package
@@ -149,7 +150,37 @@ define Package/$(LUCI_NAME)/prerm
 exit 0
 endef
 
-# Placed last so the conffiles/postinst/prerm blocks above are visible to
+define Package/$(LUCI_NAME)/postrm
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] && exit 0
+
+# Uninstalling removes the UCI configuration instead of leaving orphaned files
+# behind. Upgrades run post-upgrade, not postrm (package-pack maps postrm to
+# post-deinstall only), so conffiles still survive version upgrades.
+rm -f /etc/config/fan /etc/config/ledcontrol /etc/config/npu-monitor
+
+# Force a logout of the LuCI web session. rpcd keeps sessions in memory and
+# freezes them to /var/run/rpcd/sessions on reload, so deleting the session
+# files alone would let the reload thaw them again. Destroy every non-default
+# session through ubus first, then clear stale files and LuCI caches.
+for sid in $$(ubus call session list 2>/dev/null | \
+	sed -n 's/^\t"ubus_rpc_session": "\([0-9a-f]\{32\}\)",$$/\1/p'); do
+	[ "$$sid" = "00000000000000000000000000000000" ] && continue
+	ubus call session destroy "{\"ubus_rpc_session\":\"$$sid\"}" >/dev/null 2>&1
+done
+rm -f /var/run/rpcd/sessions/* 2>/dev/null
+rm -rf /tmp/luci-sessions/* 2>/dev/null
+rm -f /tmp/luci-indexcache.*
+rm -rf /tmp/luci-modulecache/
+
+# Reload rpcd now that the package files are gone, dropping the backend and
+# its ACL registration.
+/etc/init.d/rpcd reload 2>/dev/null
+
+exit 0
+endef
+
+# Placed last so the conffiles/postinst/prerm/postrm blocks above are visible to
 # BuildPackage's BuildPackVariable guard. luci.mk ends by calling
 # `$(eval $(call BuildPackage,$(PKG_NAME)))` itself, once per
 # LUCI_BUILD_PACKAGES entry; calling it again here would re-eval the package

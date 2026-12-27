@@ -2,7 +2,7 @@
 
 # Airoha管理中心
 
-`luci-app-airoha-manager` 是面向 Airoha AN7581 / W1700K 一类设备的 LuCI 管理应用。它把原先四个独立的应用 —— `luci-app-airoha-npu`、`luci-app-airoha-flowsense`、`luci-app-airoha-fancontrol`、`luci-app-ledcontrol` —— 合并为一个软件包、一个菜单入口，位于 **服务 → Airoha管理中心**。
+`luci-app-airoha-manager` 是面向 Airoha AN7581 / W1700K 一类设备的 LuCI 管理应用。它把原先四个独立的应用 —— `luci-app-airoha-npu`、`luci-app-airoha-flowsense`、`luci-app-airoha-fancontrol`、`luci-app-ledcontrol` —— 合并为一个软件包、一个菜单入口，位于 **系统 → Airoha管理中心**。
 
 界面语言自动跟随 LuCI：LuCI 为英文时显示英文，为简体中文时显示简体中文。中文界面由独立的语言包 `luci-i18n-airoha-manager-zh-cn` 提供，可单独编译、单独安装。
 
@@ -19,7 +19,9 @@ apk add --allow-untrusted luci-i18n-airoha-manager-zh-cn-*.apk
 
 第二条是简体中文语言包，只有需要中文界面时才安装；使用英文界面只需第一条。
 
-安装完成后，菜单会出现在 **服务 → Airoha管理中心**。postinst 会自动启用并启动 `fan`、`ledcontrol` 与 `npu-jitter` 三个服务、重载 rpcd，并清理 LuCI 缓存。若菜单没有立即出现，刷新页面或重新登录即可。
+安装完成后，菜单会出现在 **系统 → Airoha管理中心**。postinst 会自动启用并启动 `fan`、`ledcontrol` 与 `npu-jitter` 三个服务、重载 rpcd，并清理 LuCI 缓存。若菜单没有立即出现，刷新页面或重新登录即可。
+
+卸载软件包（`apk del luci-app-airoha-manager`）时，prerm 会停止并禁用三个服务，postrm 会删除 `/etc/config/` 下的 `fan`、`ledcontrol`、`npu-monitor` 配置文件，并注销所有 OpenWrt 网页登录会话，当前页面需要重新登录。
 
 ### 方式二：从源码编译
 
@@ -128,7 +130,7 @@ tools/check-i18n.js                               翻译一致性检查
 
 ## 版本约定
 
-每次提交将 `PKG_VERSION` 的补丁版本号 +1（`1.0.3` → `1.0.4` → … → `1.0.9` → `1.1.0`），不再使用 `-rN` 发布后缀。
+每次提交将 `PKG_VERSION` 的补丁版本号 +1（`1.0.4` → `1.0.5` → … → `1.0.9` → `1.1.0`），不再使用 `-rN` 发布后缀。
 
 ## 测试
 
@@ -136,7 +138,7 @@ tools/check-i18n.js                               翻译一致性检查
 bash tools/test.sh
 ```
 
-覆盖包布局与文件权限、Makefile 的 include 时序、后端 helper 行为与全部 34 个方法、五个前端页面、灯光服务的分类与 UCI 迁移、菜单与 ACL 定义、翻译目录一致性，并对实际构建出的 `.apk` 做解包校验。
+覆盖包布局与文件权限、Makefile 的 include 时序、卸载时删除配置文件并注销登录会话的行为、后端 helper 行为与全部 34 个方法、五个前端页面、灯光服务的分类与 UCI 迁移、系统菜单与 ACL 定义、翻译目录一致性，并对实际构建出的 `.apk` 做解包校验。
 
 ## 许可证
 

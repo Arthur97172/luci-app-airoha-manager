@@ -2,7 +2,7 @@
 
 # Airoha Manager
 
-`luci-app-airoha-manager` is a LuCI management application for Airoha AN7581 / W1700K class devices. It merges four previously separate applications — `luci-app-airoha-npu`, `luci-app-airoha-flowsense`, `luci-app-airoha-fancontrol` and `luci-app-ledcontrol` — into a single package behind a single menu entry, under **Services → Airoha Manager**.
+`luci-app-airoha-manager` is a LuCI management application for Airoha AN7581 / W1700K class devices. It merges four previously separate applications — `luci-app-airoha-npu`, `luci-app-airoha-flowsense`, `luci-app-airoha-fancontrol` and `luci-app-ledcontrol` — into a single package behind a single menu entry, under **System → Airoha Manager**.
 
 The interface language follows LuCI: English when LuCI runs in English, Simplified Chinese when it runs in Simplified Chinese. The Chinese interface comes from the separate `luci-i18n-airoha-manager-zh-cn` translation package, which builds and installs on its own.
 
@@ -19,7 +19,9 @@ apk add --allow-untrusted luci-i18n-airoha-manager-zh-cn-*.apk
 
 The second package is the Simplified Chinese translation; install it only if you want a Chinese interface. The first one alone gives you English.
 
-The menu entry then appears under **Services → Airoha Manager**. The post-install script enables and starts the `fan`, `ledcontrol` and `npu-jitter` services, reloads rpcd and clears the LuCI caches. If the menu does not show up straight away, refresh the page or log in again.
+The menu entry then appears under **System → Airoha Manager**. The post-install script enables and starts the `fan`, `ledcontrol` and `npu-jitter` services, reloads rpcd and clears the LuCI caches. If the menu does not show up straight away, refresh the page or log in again.
+
+When the package is uninstalled (`apk del luci-app-airoha-manager`), prerm stops and disables the three services, and postrm removes the `fan`, `ledcontrol` and `npu-monitor` files under `/etc/config/` and logs out all OpenWrt web sessions, so the current page requires a fresh login.
 
 ### Option 2: build from source
 
@@ -128,7 +130,7 @@ tools/check-i18n.js                               translation consistency check
 
 ## Versioning
 
-Each commit increments the patch version of `PKG_VERSION` (`1.0.3` → `1.0.4` → … → `1.0.9` → `1.1.0`); there is no `-rN` release suffix.
+Each commit increments the patch version of `PKG_VERSION` (`1.0.4` → `1.0.5` → … → `1.0.9` → `1.1.0`); there is no `-rN` release suffix.
 
 ## Tests
 
@@ -136,7 +138,7 @@ Each commit increments the patch version of `PKG_VERSION` (`1.0.3` → `1.0.4` �
 bash tools/test.sh
 ```
 
-The suite covers the package layout and file modes, the Makefile's include ordering, the backend helpers and all 34 methods, the five views, the LED service classification and UCI migration, the menu and ACL definitions and translation consistency — and it unpacks the `.apk` files that were actually built to check their contents.
+The suite covers the package layout and file modes, the Makefile's include ordering, uninstall config cleanup and session logout, the backend helpers and all 34 methods, the five views, the LED service classification and UCI migration, the System menu and ACL definitions and translation consistency — and it unpacks the `.apk` files that were actually built to check their contents.
 
 ## License
 
