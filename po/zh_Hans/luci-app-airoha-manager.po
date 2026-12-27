@@ -32,6 +32,9 @@ msgstr "%d 条流"
 msgid "%d memory regions"
 msgstr "%d 个内存区域"
 
+msgid "%d peers"
+msgstr "%d 个对等节点"
+
 msgid "%d sta"
 msgstr "%d 个客户端"
 
@@ -347,6 +350,9 @@ msgstr "低噪音优先"
 msgid "MAX"
 msgstr "最大"
 
+msgid "MESH POINT"
+msgstr "MESH 节点"
+
 msgid "MODE detecting..."
 msgstr "模式检测中..."
 
@@ -373,6 +379,9 @@ msgstr "无数据"
 
 msgid "NO LINK"
 msgstr "无连接"
+
+msgid "NO PEERS"
+msgstr "无对等节点"
 
 msgid "NPU & Offload Engine"
 msgstr "NPU 与卸载引擎"

@@ -104,7 +104,7 @@ for blk in conffiles postinst prerm postrm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.2' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.3' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -422,6 +422,75 @@ set_wan_counts 2 0
 o=$(wan_conflict_call)
 chk "errors after a reset are counted from the new baseline" "1" "$(printf '%s' "$o" | physical_alert_count)"
 rm -f "$WANSTATE" /tmp/luci-airoha-manager.wan-errors.prev.*
+
+# --------------------------------------------------------------------------
+head_ "Backend: WiFi mesh point stats"
+
+IWBIN="$WORK/bin-iw"
+mkdir -p "$IWBIN"
+cat > "$IWBIN/iw" <<'EOF'
+#!/bin/sh
+if [ "$1" = "dev" ] && [ $# -eq 1 ]; then
+	cat <<'IWDEV'
+phy#0
+	Interface mesh_radio2
+		type mesh point
+		channel 61 (6255 MHz), width: 320 MHz, center1: 6265 MHz
+	Interface phy0.1-ap0
+		type AP
+		channel 36 (5180 MHz), width: 80 MHz, center1: 5210 MHz
+IWDEV
+	exit 0
+fi
+if [ "$1" = "dev" ]; then
+	case "$2" in
+		mesh_radio2)
+			if [ "$3" = "info" ]; then
+				cat <<'MESHINFO'
+Interface mesh_radio2
+	type mesh point
+	channel 61 (6255 MHz), width: 320 MHz, center1: 6265 MHz
+MESHINFO
+			elif [ "$3" = "station" ]; then
+				cat <<'MESHSTA'
+Station 00:58:28:12:82:e4 (on mesh_radio2)
+	mesh plink:	ESTAB
+	tx bytes:	12687883183
+	tx packets:	11771351
+	tx retries:	1591185
+	tx failed:	1591275
+	signal avg:	-67 [-72, -70, -75, -72] dBm
+	tx bitrate:	3458.7 MBit/s 320MHz EHT-MCS 4 EHT-NSS 4 EHT-GI 0
+	expected throughput:	1837.390Mbps
+
+Station 00:58:28:12:81:54 (on mesh_radio2)
+	mesh plink:	ESTAB
+	tx bytes:	72453018
+	tx packets:	305237
+	tx retries:	15512
+	tx failed:	15512
+	signal avg:	-72 [-80, -79, -76, -77] dBm
+	tx bitrate:	6.0 MBit/s
+	expected throughput:	5.242Mbps
+MESHSTA
+			fi
+			;;
+		phy0.1-ap0)
+			: ;;
+	esac
+fi
+exit 0
+EOF
+chmod 755 "$IWBIN/iw"
+rm -f /tmp/npu-wifi-bytes.prev
+o=$(PATH="$IWBIN:$PATH_FULL" timeout 30 "$WORK/root/backend" call getWifiStats </dev/null 2>/dev/null)
+chk "getWifiStats includes Mesh Point peers on the 6G band" "2|mesh|2|-69|-72" \
+	"$(printf '%s' "$o" | jq_ '"|".join([str(b["band"])+"|"+str(b["mode"])+"|"+str(b["stations"])+"|"+str(b["avg_signal"])+"|"+str(b["min_signal"]) for b in d["bands"] if b["band"]==2])')"
+chk "getWifiStats keeps an idle AP band with its mode" "1|ap|0" \
+	"$(printf '%s' "$o" | jq_ '"|".join([str(b["band"])+"|"+str(b["mode"])+"|"+str(b["stations"]) for b in d["bands"] if b["band"]==1])')"
+chk "getWifiStats counts both mesh peers" "2" \
+	"$(printf '%s' "$o" | jq_ 'next((b["stations"] for b in d["bands"] if b["band"]==2), -1)')"
+rm -f /tmp/npu-wifi-bytes.prev
 
 # --------------------------------------------------------------------------
 head_ "LED control: init script and UCI defaults"
@@ -1017,6 +1086,18 @@ if (wEmpty.indexOf('Retry rate') >= 0 || wEmpty.indexOf('height="7"') >= 0)
 	fail('empty WiFi band renders live retry bar: ' + wEmpty);
 if (wEmpty.split('<line').length - 1 < 20)
 	fail('empty WiFi band dial frame is missing ticks: ' + wEmpty);
+var wMesh = mod.buildWifiBandSVG(2, { band: 2, mode: 'mesh', stations: 2, avg_exp_throughput: 921.3, retry_pct: 11, avg_signal: -69 }, 'npu', ppe);
+has(wMesh, '6G · MESH POINT', 'mesh WiFi band title');
+has(wMesh, '2 peers', 'mesh peer count');
+has(wMesh, '-69 dBm', 'mesh peer signal');
+has(wMesh, '>820<', 'mesh effective throughput');
+if (wMesh.indexOf('%d peers') >= 0 || wMesh.indexOf(' clients') >= 0)
+	fail('mesh band still labels clients: ' + wMesh);
+var wMeshIdle = mod.buildWifiBandSVG(2, { band: 2, mode: 'mesh', stations: 0 }, 'npu', ppe);
+has(wMeshIdle, '6G · MESH POINT', 'idle mesh band title');
+has(wMeshIdle, 'NO PEERS', 'idle mesh band placeholder');
+if (wMeshIdle.indexOf('NO CLIENTS') >= 0)
+	fail('idle mesh band still says NO CLIENTS: ' + wMeshIdle);
 console.log('ok');
 NODE
 if node "$WORK/gauge-test.js" "$VIEWS/flowsense.js" >/dev/null 2>"$WORK/gauge-test.err"; then

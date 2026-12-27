@@ -950,27 +950,36 @@ get_jitter_result() {
 }
 
 get_wifi_stats() {
-	# Collect per-band station stats from all AP interfaces using iw.
+	# Collect per-band station stats from every AP and mesh point interface.
 	# MT7996 appears as a single phy0 with sub-interfaces (phy0.0-ap0,
-	# phy0.1-ap0, phy0.2-ap0), so we loop over interfaces and detect
-	# each one's actual operating frequency to classify its band.
+	# phy0.1-ap0, phy0.2-ap0), so we loop over interfaces and detect each
+	# one's actual operating frequency to classify its band. Mesh point
+	# interfaces use arbitrary names (mesh_radio2), so frequency detection
+	# is what puts their established peers on the right band dial.
 
 	if ! command -v iw > /dev/null 2>&1; then
 		echo '{"available":false,"bands":[]}'
 		return
 	fi
 
-	# Find all AP interfaces
+	# Find all AP and mesh point interfaces.
 	local all_ifaces
-	all_ifaces=$(iw dev 2>/dev/null | awk '/Interface/{iface=$2} /type AP/{print iface}')
+	all_ifaces=$(iw dev 2>/dev/null | awk '
+		/Interface/ { iface=$2 }
+		/type AP/ { print iface ":ap" }
+		/type mesh point/ { print iface ":mesh" }
+	')
 
 	[ -z "$all_ifaces" ] && { printf '{"available":true,"bands":[]}'; return; }
 
 	# Accumulate station dumps and interface names per band index (0=2.4G, 1=5G, 2=6G)
 	local dump0="" dump1="" dump2=""
 	local ifaces0="" ifaces1="" ifaces2=""
+	local ap0=0 ap1=0 ap2=0 mesh0=0 mesh1=0 mesh2=0
 
-	for iface in $all_ifaces; do
+	for entry in $all_ifaces; do
+		iface=${entry%%:*}
+		kind=${entry#*:}
 		# Determine band index.
 		# Primary: parse interface name (phyX.N-apY → N is band index:
 		#   0=2.4 GHz, 1=5 GHz, 2=6 GHz on MT7996).
@@ -995,12 +1004,13 @@ get_wifi_stats() {
 
 		# Always register interface for tx_bytes tracking (independent of client state)
 		case "$band_idx" in
-			0) ifaces0="${ifaces0} ${iface}" ;;
-			1) ifaces1="${ifaces1} ${iface}" ;;
-			2) ifaces2="${ifaces2} ${iface}" ;;
+			0) ifaces0="${ifaces0} ${iface}"; [ "$kind" = mesh ] && mesh0=1 || ap0=1 ;;
+			1) ifaces1="${ifaces1} ${iface}"; [ "$kind" = mesh ] && mesh1=1 || ap1=1 ;;
+			2) ifaces2="${ifaces2} ${iface}"; [ "$kind" = mesh ] && mesh2=1 || ap2=1 ;;
 		esac
 
-		# Station dump for client stats — skip band if no clients
+		# Station dump for client/peer stats. An empty dump is kept as an empty
+		# band record so the UI can still tell an idle mesh point from an AP.
 		local d
 		d=$(iw dev "$iface" station dump 2>/dev/null)
 		[ -z "$d" ] && continue
@@ -1057,13 +1067,13 @@ ${d}" ;;
 
 	local bands_json=""
 	for band_idx in 0 1 2; do
-		local dump tx_mbps
+		local dump tx_mbps ifaces band_mode
 		case "$band_idx" in
-			0) dump="$dump0"; tx_mbps="$tx0_mbps" ;;
-			1) dump="$dump1"; tx_mbps="$tx1_mbps" ;;
-			2) dump="$dump2"; tx_mbps="$tx2_mbps" ;;
+			0) dump="$dump0"; tx_mbps="$tx0_mbps"; ifaces="$ifaces0"; band_mode="ap"; [ "$mesh0" = 1 ] && band_mode="mesh"; [ "$ap0" = 1 ] && [ "$mesh0" = 1 ] && band_mode="mixed" ;;
+			1) dump="$dump1"; tx_mbps="$tx1_mbps"; ifaces="$ifaces1"; band_mode="ap"; [ "$mesh1" = 1 ] && band_mode="mesh"; [ "$ap1" = 1 ] && [ "$mesh1" = 1 ] && band_mode="mixed" ;;
+			2) dump="$dump2"; tx_mbps="$tx2_mbps"; ifaces="$ifaces2"; band_mode="ap"; [ "$mesh2" = 1 ] && band_mode="mesh"; [ "$ap2" = 1 ] && [ "$mesh2" = 1 ] && band_mode="mixed" ;;
 		esac
-		[ -z "$dump" ] && continue
+		[ -z "$ifaces" ] && continue
 
 		local stats
 		stats=$(echo "$dump" | awk '
@@ -1110,7 +1120,7 @@ ${d}" ;;
 			1) sta_tx_raw="$sta_tx1" ;;
 			2) sta_tx_raw="$sta_tx2" ;;
 		esac
-		bands_json="${bands_json}{\"band\":${band_idx},\"stations\":${1:-0},\"tx_packets\":${2:-0},\"tx_retries\":${3:-0},\"tx_failed\":${4:-0},\"avg_phy_rate\":${5:-0},\"avg_exp_throughput\":${6:-0},\"airtime_efficiency\":${7:-0},\"retry_pct\":${8:-0},\"avg_signal\":${9:-0},\"min_signal\":${10:-0},\"tx_mbps\":${tx_mbps},\"tx_bytes_raw\":${sta_tx_raw:-0}}"
+		bands_json="${bands_json}{\"band\":${band_idx},\"mode\":\"${band_mode}\",\"stations\":${1:-0},\"tx_packets\":${2:-0},\"tx_retries\":${3:-0},\"tx_failed\":${4:-0},\"avg_phy_rate\":${5:-0},\"avg_exp_throughput\":${6:-0},\"airtime_efficiency\":${7:-0},\"retry_pct\":${8:-0},\"avg_signal\":${9:-0},\"min_signal\":${10:-0},\"tx_mbps\":${tx_mbps},\"tx_bytes_raw\":${sta_tx_raw:-0}}"
 	done
 
 	printf '{"available":true,"bands":[%s]}' "$bands_json"

@@ -855,6 +855,8 @@ function buildWifiBandTacho(bandIdx, ws, qType, bndCount, unbCount) {
 	var accent   = info.accent;
 	var stations = ws.stations || 0;
 	var maxScale = info.maxMbps || 1000;
+	var isMesh   = ws.mode === 'mesh';
+	var bandTitle = info.name + (isMesh ? ' · ' + _('MESH POINT') : '');
 	var p = [];
 
 	// Idle band: keep the dial frame and capacity scale, but no live readings.
@@ -866,10 +868,10 @@ function buildWifiBandTacho(bandIdx, ws, qType, bndCount, unbCount) {
 			{ pct: 0.5, text: String(Math.round(maxScale / 2)) },
 			{ pct: 1,   text: String(Math.round(maxScale)) }
 		]));
-		p.push('<text x="150" y="105" text-anchor="middle" fill="'+accent+'" font-size="14" font-weight="700" font-family="monospace">'+info.name.toUpperCase()+'</text>');
+		p.push('<text x="150" y="105" text-anchor="middle" fill="'+accent+'" font-size="14" font-weight="700" font-family="monospace">'+bandTitle+'</text>');
 		p.push('<text x="150" y="139" text-anchor="middle" fill="var(--soc-muted)" font-weight="700" font-family="monospace">' +
 		       '<tspan font-size="24">—</tspan><tspan font-size="9"> Mbps</tspan></text>');
-		p.push('<text x="150" y="158" text-anchor="middle" fill="#888" font-size="11" font-weight="600" font-family="monospace">'+_('NO CLIENTS')+'</text>');
+		p.push('<text x="150" y="158" text-anchor="middle" fill="#888" font-size="11" font-weight="600" font-family="monospace">'+(isMesh ? _('NO PEERS') : _('NO CLIENTS'))+'</text>');
 		p.push('<text x="150" y="180" text-anchor="middle" fill="var(--soc-muted)" font-size="8.5" font-weight="600" font-family="monospace">' +
 		       _('MAX') + ' ' + Math.round(maxScale) + ' Mbps</text>');
 		p.push('<text x="150" y="219" text-anchor="middle" fill="var(--soc-muted)" font-size="8.5" font-family="monospace">' +
@@ -893,7 +895,7 @@ function buildWifiBandTacho(bandIdx, ws, qType, bndCount, unbCount) {
 		{ pct: 1,   text: String(Math.round(maxScale)) }
 	]));
 
-	p.push('<text x="150" y="105" text-anchor="middle" fill="'+accent+'" font-size="14" font-weight="700" font-family="monospace">'+info.name.toUpperCase()+'</text>');
+	p.push('<text x="150" y="105" text-anchor="middle" fill="'+accent+'" font-size="14" font-weight="700" font-family="monospace">'+bandTitle+'</text>');
 
 	var mbpsLabel = mbps <= 0 ? '0' : (mbps >= 100 ? String(Math.round(mbps)) : mbps.toFixed(1));
 	p.push('<text x="150" y="136" text-anchor="middle" fill="'+accent+'" font-weight="700" font-family="monospace">' +
@@ -910,7 +912,7 @@ function buildWifiBandTacho(bandIdx, ws, qType, bndCount, unbCount) {
 	if (retryW > 0)
 		p.push('<rect x="'+barX+'" y="'+barY+'" width="'+retryW.toFixed(1)+'" height="7" rx="3.5" fill="'+rCol+'"/>');
 
-	var stats = _('%d clients').format(stations);
+	var stats = (isMesh ? _('%d peers') : _('%d clients')).format(stations);
 	if (signal !== 0) stats += ' · ' + signal + ' dBm';
 	p.push('<text x="150" y="189" text-anchor="middle" fill="var(--soc-muted)" font-size="8.5" font-weight="600" font-family="monospace">'+stats+'</text>');
 	p.push('<text x="150" y="219" text-anchor="middle" fill="var(--soc-muted)" font-size="8.5" font-family="monospace">' +
