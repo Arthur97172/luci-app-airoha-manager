@@ -104,7 +104,7 @@ for blk in conffiles postinst prerm postrm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.9' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.0' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -1007,8 +1007,13 @@ var wEmpty = mod.buildWifiBandSVG(2, { band: 2, stations: 0 }, 'npu', ppe);
 has(wEmpty, '>6G<', 'empty WiFi band title');
 has(wEmpty, 'NO CLIENTS', 'empty WiFi band placeholder');
 has(wEmpty, 'MAX 11529 Mbps', 'empty WiFi band capacity');
-if (wEmpty.indexOf('Retry rate') >= 0 || wEmpty.indexOf('<line') >= 0 || wEmpty.indexOf('<path') >= 0)
-	fail('empty WiFi band still renders a full dial: ' + wEmpty);
+has(wEmpty, '—', 'empty WiFi band idle reading');
+has(wEmpty, 'A 80 80 0 1 1', 'empty WiFi band dial frame');
+has(wEmpty, 'y="219"', 'empty WiFi band flow footer');
+if (wEmpty.indexOf('Retry rate') >= 0 || wEmpty.indexOf('height="7"') >= 0)
+	fail('empty WiFi band renders live retry bar: ' + wEmpty);
+if (wEmpty.split('<line').length - 1 < 20)
+	fail('empty WiFi band dial frame is missing ticks: ' + wEmpty);
 console.log('ok');
 NODE
 if node "$WORK/gauge-test.js" "$VIEWS/flowsense.js" >/dev/null 2>"$WORK/gauge-test.err"; then

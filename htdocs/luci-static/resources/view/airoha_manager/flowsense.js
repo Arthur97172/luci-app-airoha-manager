@@ -880,12 +880,23 @@ function buildWifiBandTacho(bandIdx, ws, qType, bndCount, unbCount) {
 	var maxScale = info.maxMbps || 1000;
 	var p = [];
 
-	// Idle band: compact placeholder instead of an empty dual-ring dial.
+	// Idle band: keep the dial frame and capacity scale, but no live readings.
 	if (stations === 0) {
-		p.push('<text x="150" y="130" text-anchor="middle" fill="'+accent+'" font-size="16" font-weight="700" font-family="monospace">'+info.name.toUpperCase()+'</text>');
-		p.push('<text x="150" y="154" text-anchor="middle" fill="#888" font-size="11" font-weight="600" font-family="monospace">'+_('NO CLIENTS')+'</text>');
-		p.push('<text x="150" y="176" text-anchor="middle" fill="var(--soc-muted)" font-size="9" font-weight="600" font-family="monospace">' +
+		p.push(dialFrame(0, accent, [
+			{ from: 0, to: 1, color: accent }
+		], [
+			{ pct: 0,   text: '0' },
+			{ pct: 0.5, text: String(Math.round(maxScale / 2)) },
+			{ pct: 1,   text: String(Math.round(maxScale)) }
+		]));
+		p.push('<text x="150" y="105" text-anchor="middle" fill="'+accent+'" font-size="14" font-weight="700" font-family="monospace">'+info.name.toUpperCase()+'</text>');
+		p.push('<text x="150" y="139" text-anchor="middle" fill="var(--soc-muted)" font-weight="700" font-family="monospace">' +
+		       '<tspan font-size="24">—</tspan><tspan font-size="9"> Mbps</tspan></text>');
+		p.push('<text x="150" y="158" text-anchor="middle" fill="#888" font-size="11" font-weight="600" font-family="monospace">'+_('NO CLIENTS')+'</text>');
+		p.push('<text x="150" y="180" text-anchor="middle" fill="var(--soc-muted)" font-size="8.5" font-weight="600" font-family="monospace">' +
 		       _('MAX') + ' ' + Math.round(maxScale) + ' Mbps</text>');
+		p.push('<text x="150" y="219" text-anchor="middle" fill="var(--soc-muted)" font-size="8.5" font-family="monospace">' +
+		       'BND ' + (bndCount || 0) + ' · UNB ' + (unbCount || 0) + '</text>');
 		return p.join('');
 	}
 
