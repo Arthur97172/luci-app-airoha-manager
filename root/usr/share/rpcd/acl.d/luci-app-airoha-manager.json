@@ -1,11 +1,12 @@
 {
 	"luci-app-airoha-manager": {
-		"description": "Grant access to the Airoha management centre (NPU status, FlowSense offload & PPE monitor, fan control)",
+		"description": "Grant access to the Airoha management centre (NPU status, FlowSense offload & PPE monitor, fan control, LED control)",
 		"read": {
 			"ubus": {
-				"luci.airoha_manager": [ "getStatus", "getPpeEntries", "getPpeSummary", "getTokenInfo", "getFrameEngine", "getVlanOffload", "getPppoeOffload", "getFlowOffload", "getApModeOffload", "getDeviceMode", "getOverview", "getTxStats", "getWanHealth", "getJitterResult", "getWifiStats", "getBridgeStats", "getNpuBypass", "getConflictAlerts", "getEthStats", "getPingTarget", "getFanStatus", "getFanCurve", "getAllCurves" ]
+				"luci.airoha_manager": [ "getStatus", "getPpeEntries", "getPpeSummary", "getTokenInfo", "getFrameEngine", "getVlanOffload", "getPppoeOffload", "getFlowOffload", "getApModeOffload", "getDeviceMode", "getOverview", "getTxStats", "getWanHealth", "getJitterResult", "getWifiStats", "getBridgeStats", "getNpuBypass", "getConflictAlerts", "getEthStats", "getPingTarget", "getFanStatus", "getFanCurve", "getAllCurves" ],
+				"rc": [ "list" ]
 			},
-			"uci": [ "fan", "npu-monitor" ],
+			"uci": [ "fan", "ledcontrol", "npu-monitor" ],
 			"file": {
 				"/sys/kernel/debug/ppe/entries": [ "read" ],
 				"/sys/kernel/debug/ppe/bind": [ "read" ],
@@ -30,10 +31,12 @@
 		"write": {
 			"ubus": {
 				"luci.airoha_manager": [ "setVlanOffload", "setPppoeOffload", "setFlowOffload", "setApModeOffload", "setPingTarget", "setFanMode", "setManualPwm", "setFanPreset", "setCustomCurve" ],
-				"uci": [ "set", "commit" ]
+				"uci": [ "set", "commit" ],
+				"rc": [ "init" ]
 			},
 			"uci": {
 				"fan": [ "write" ],
+				"ledcontrol": [ "write" ],
 				"npu-monitor": [ "write" ]
 			},
 			"file": {

@@ -3,7 +3,7 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_NAME:=luci-app-airoha-manager
-PKG_VERSION:=1.0.3
+PKG_VERSION:=1.0.4
 # 版本约定：每次提交将补丁版本号 +1（1.0.3 -> 1.0.4 ... -> 1.0.9 -> 1.1.0），
 # 不使用 -rN 发布后缀。
 #
@@ -21,12 +21,13 @@ LUCI_MAINTAINER:=Arthur97172 <Arthur97172@users.noreply.github.com>
 
 LUCI_TITLE:=LuCI Airoha Manager
 LUCI_DESCRIPTION:=Airoha management centre for AN7581/W1700K class devices. Combines \
-	three pages behind one menu entry: NPU status (NPU/CPU clock, frame engine and \
+	four pages behind one menu entry: NPU status (NPU/CPU clock, frame engine and \
 	hardware offload controls), FlowSense (PPE flow monitoring, WiFi and Ethernet \
-	health, conflict alerts) and Fan Control (temperature and fan speed monitoring \
-	with automatic or manual speed curves).
+	health, conflict alerts), Fan Control (temperature and fan speed monitoring \
+	with automatic or manual speed curves) and LED Control (independent switches \
+	for status LEDs and network port LEDs).
 
-# The union of the three dependency sets the merged applications declared.
+# The union of the dependency sets the merged applications declared.
 #
 # +luci-base      every JS view in this package needs it: view, form, uci, rpc,
 #                 poll and dom all come from luci-base's htdocs.
@@ -59,9 +60,10 @@ LUCI_DEPENDS:=+luci-base +kmod-br-netfilter +luci-compat @TARGET_airoha
 #
 # conffiles/postinst/prerm are read by package-pack.mk's BuildPackVariable with
 # an `ifdef` that is likewise evaluated at include time, so they too have to come
-# before the include — otherwise /etc/config/fan and /etc/config/npu-monitor are
-# not registered as conffiles (the fan mode and the ping target are reset on
-# every upgrade) and the services are never stopped on removal.
+# before the include — otherwise /etc/config/fan, /etc/config/ledcontrol and
+# /etc/config/npu-monitor are not registered as conffiles (the fan mode, LED
+# switches and ping target reset on every upgrade) and the services are never
+# stopped on removal.
 #
 # The recipe that actually runs is luci.mk's own: htdocs/ is copied to $(HTDOCS)
 # and root/ to / with a mode-preserving `cp -pR`. File modes in the package
@@ -73,6 +75,7 @@ LUCI_DEPENDS:=+luci-base +kmod-br-netfilter +luci-compat @TARGET_airoha
 
 define Package/$(LUCI_NAME)/conffiles
 /etc/config/fan
+/etc/config/ledcontrol
 /etc/config/npu-monitor
 endef
 
@@ -88,7 +91,7 @@ define Package/$(LUCI_NAME)/postinst
 # file the package installs, and fails there with "Permission denied" on each
 # such install. root/etc/uci-defaults/ makes the same repair earlier, before
 # that loop; this repeats it for the paths where that did not run.
-chmod 0755 /etc/init.d/fan /etc/init.d/npu-jitter \
+chmod 0755 /etc/init.d/fan /etc/init.d/ledcontrol /etc/init.d/npu-jitter \
 	/usr/libexec/npu-jitter-daemon \
 	/usr/libexec/rpcd/luci.airoha_manager 2>/dev/null
 
@@ -101,6 +104,10 @@ if [ -f /etc/init.d/airoha_fan ]; then
 	/etc/init.d/airoha_fan stop 2>/dev/null
 	/etc/init.d/airoha_fan disable 2>/dev/null
 fi
+
+# Enable and start the LED control service
+/etc/init.d/ledcontrol enable 2>/dev/null
+/etc/init.d/ledcontrol start 2>/dev/null
 
 # Enable and start the npu-jitter service
 /etc/init.d/npu-jitter enable 2>/dev/null
@@ -127,6 +134,10 @@ define Package/$(LUCI_NAME)/prerm
 # Stop and disable the fan service
 /etc/init.d/fan stop 2>/dev/null
 /etc/init.d/fan disable 2>/dev/null
+
+# Stop and disable the LED control service
+/etc/init.d/ledcontrol stop 2>/dev/null
+/etc/init.d/ledcontrol disable 2>/dev/null
 
 # Stop and disable the npu-jitter service
 /etc/init.d/npu-jitter stop 2>/dev/null

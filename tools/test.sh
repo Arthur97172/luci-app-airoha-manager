@@ -47,6 +47,7 @@ jq_() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)" 2>/dev/n
 head_ "Layout: file modes"
 
 for f in root/etc/init.d/fan \
+         root/etc/init.d/ledcontrol \
          root/etc/init.d/npu-jitter \
          root/usr/libexec/npu-jitter-daemon \
          root/usr/libexec/rpcd/luci.airoha_manager \
@@ -56,6 +57,7 @@ done
 
 for f in LICENSE Makefile \
          root/etc/config/fan \
+         root/etc/config/ledcontrol \
          root/etc/config/npu-monitor \
          root/lib/upgrade/keep.d/luci-app-airoha-manager \
          root/usr/share/luci/menu.d/luci-app-airoha-manager.json \
@@ -64,6 +66,7 @@ for f in LICENSE Makefile \
          htdocs/luci-static/resources/view/airoha_manager/flowsense.js \
          htdocs/luci-static/resources/view/airoha_manager/fan_status.js \
          htdocs/luci-static/resources/view/airoha_manager/fan_settings.js \
+         htdocs/luci-static/resources/view/airoha_manager/led_control.js \
          po/templates/luci-app-airoha-manager.pot \
          po/zh_Hans/luci-app-airoha-manager.po \
          tools/check-i18n.js; do
@@ -101,7 +104,7 @@ for blk in conffiles postinst prerm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.3' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.4' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -154,6 +157,7 @@ chk "no executable reference to airoha-common.sh" "0" "$refs"
 
 for f in "$BACKEND" \
          "$SRC/root/etc/init.d/fan" \
+         "$SRC/root/etc/init.d/ledcontrol" \
          "$SRC/root/etc/init.d/npu-jitter" \
          "$SRC/root/usr/libexec/npu-jitter-daemon" \
          "$SRC/root/etc/uci-defaults/30-luci-app-airoha-manager"; do
@@ -420,9 +424,133 @@ chk "errors after a reset are counted from the new baseline" "1" "$(printf '%s' 
 rm -f "$WANSTATE" /tmp/luci-airoha-manager.wan-errors.prev.*
 
 # --------------------------------------------------------------------------
+head_ "LED control: init script and UCI defaults"
+
+cat > "$WORK/led-init-test.sh" <<'SH'
+#!/bin/sh
+LED_CLASS_DIR="$1"
+. "$2"
+
+fail() { echo "$1" >&2; exit 1; }
+
+for n in wan WAN0 lan1 lan-1 port usbport eth0 sw1 gphy0; do
+	is_net_led "$n" || fail "$n should be a network-port LED"
+done
+for n in wlan0 power usb phy0 ath9k-phy0; do
+	if is_net_led "$n"; then fail "$n should be a status LED"; fi
+done
+
+[ "$(led_normalise 0)" = "0" ] || fail "led_normalise 0"
+[ "$(led_normalise 1)" = "1" ] || fail "led_normalise 1"
+[ "$(led_normalise yes)" = "1" ] || fail "led_normalise yes"
+
+for led in power wlan0 wan; do
+	mkdir -p "$LED_CLASS_DIR/$led"
+	echo 0 > "$LED_CLASS_DIR/$led/brightness"
+done
+echo 1 > "$LED_CLASS_DIR/power/max_brightness"
+echo 1 > "$LED_CLASS_DIR/wlan0/max_brightness"
+echo 255 > "$LED_CLASS_DIR/wan/max_brightness"
+
+check() { # check <led> <expected>
+	got=$(cat "$LED_CLASS_DIR/$1/brightness")
+	[ "$got" = "$2" ] || fail "$1 brightness expected $2, got $got"
+}
+
+led_apply 1 0
+check power 1
+check wlan0 1
+check wan 0
+
+led_apply 0 1
+check power 0
+check wlan0 0
+check wan 255
+
+led_apply 1 1
+check power 1
+check wlan0 1
+check wan 255
+
+led_apply 0 0
+check power 0
+check wlan0 0
+check wan 0
+
+# A status LED without max_brightness still turns on rather than off.
+mkdir -p "$LED_CLASS_DIR/nomax"
+echo 0 > "$LED_CLASS_DIR/nomax/brightness"
+led_apply 1 0
+check nomax 1
+SH
+
+for sh in dash "$WORK/ash"; do
+	rm -rf "$WORK/leds"
+	mkdir -p "$WORK/leds"
+	if "$sh" "$WORK/led-init-test.sh" "$WORK/leds" "$SRC/root/etc/init.d/ledcontrol" >/dev/null 2>"$WORK/led-init.err"; then
+		ok "$(basename "$sh") LED classification and switch application"
+	else
+		bad "$(basename "$sh") LED classification and switch application" \
+			"$(head -3 "$WORK/led-init.err")"
+	fi
+done
+
+# uci-defaults: migrate the legacy single "enable" switch, default both
+# switches on, and repair the init script mode. /etc paths are relocated to a
+# temp root and uci is a tiny JSON-backed stub.
+mkdir -p "$WORK/bin-uci" "$WORK/etc/config" "$WORK/etc/init.d"
+cat > "$WORK/bin-uci/uci" <<'PY'
+#!/usr/bin/env python3
+import json, os, sys
+path = os.environ['UCI_STATE']
+state = json.load(open(path))
+args = sys.argv[1:]
+if args and args[0] == '-q':
+    args = args[1:]
+if not args:
+    sys.exit(1)
+cmd = args[0]
+if cmd == 'get':
+    cfg, sec, opt = args[1].split('.')
+    val = state.get(cfg, {}).get(sec, {}).get(opt)
+    if val is not None:
+        print(val)
+elif cmd == 'set':
+    lhs, val = args[1].split('=', 1)
+    cfg, sec, opt = lhs.split('.')
+    state.setdefault(cfg, {}).setdefault(sec, {})[opt] = val
+elif cmd == 'delete':
+    cfg, sec, opt = args[1].split('.')
+    state.get(cfg, {}).get(sec, {}).pop(opt, None)
+elif cmd != 'commit':
+    sys.exit(1)
+json.dump(state, open(path, 'w'))
+PY
+chmod 755 "$WORK/bin-uci/uci"
+sed "s#/etc/#$WORK/etc/#g" "$SRC/root/etc/uci-defaults/30-luci-app-airoha-manager" > "$WORK/led-defaults.sh"
+chmod 755 "$WORK/led-defaults.sh"
+
+printf '{"ledcontrol":{"global":{"enable":"0"}}}\n' > "$WORK/uci-state.json"
+: > "$WORK/etc/config/ledcontrol"
+: > "$WORK/etc/init.d/ledcontrol"
+chmod 644 "$WORK/etc/init.d/ledcontrol"
+PATH="$WORK/bin-uci:$PATH" UCI_STATE="$WORK/uci-state.json" "$WORK/led-defaults.sh" >/dev/null 2>&1
+out=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["ledcontrol"]["global"]; print("%s|%s|%s" % (d.get("status_leds"), d.get("net_leds"), "enable" in d))' "$WORK/uci-state.json")
+chk "legacy enable=0 migrates to status_leds=0 net_leds=0 and removes enable" "0|0|False" "$out"
+chk "uci-defaults repairs /etc/init.d/ledcontrol mode" "755" "$(stat -c '%a' "$WORK/etc/init.d/ledcontrol")"
+
+rm -f "$WORK/etc/config/ledcontrol"
+printf '{}\n' > "$WORK/uci-state.json"
+PATH="$WORK/bin-uci:$PATH" UCI_STATE="$WORK/uci-state.json" "$WORK/led-defaults.sh" >/dev/null 2>&1
+out=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["ledcontrol"]["global"]; print("%s|%s" % (d.get("status_leds"), d.get("net_leds")))' "$WORK/uci-state.json")
+chk "missing LED switches default to on" "1|1" "$out"
+if [ -f "$WORK/etc/config/ledcontrol" ]; then ok "uci-defaults creates /etc/config/ledcontrol"
+else bad "uci-defaults creates /etc/config/ledcontrol"; fi
+
+# --------------------------------------------------------------------------
 head_ "Views: syntax and i18n hygiene"
 
-for f in npu flowsense fan_status fan_settings; do
+for f in npu flowsense fan_status fan_settings led_control; do
 	if node --check "$VIEWS/$f.js" 2>/dev/null; then ok "node --check $f.js"
 	else bad "node --check $f.js" "$(node --check "$VIEWS/$f.js" 2>&1 | head -3)"; fi
 
@@ -435,15 +563,122 @@ for f in npu flowsense fan_status fan_settings; do
 	chk "$f.js declares only luci.airoha_manager" "" "$bad_obj"
 
 	decl=$(grep -c 'luci\.airoha_manager' "$VIEWS/$f.js")
-	if [ "$decl" -ge 1 ]; then ok "$f.js talks to luci.airoha_manager ($decl refs)"
+	if [ "$f" = "led_control" ]; then
+		if grep -q "uci\.load('ledcontrol')" "$VIEWS/$f.js" && \
+		   grep -q "callRcInit('ledcontrol', 'restart')" "$VIEWS/$f.js"; then
+			ok "$f.js uses the ledcontrol UCI config and rc.init restart"
+		else
+			bad "$f.js uses the ledcontrol UCI config and rc.init restart"
+		fi
+	elif [ "$decl" -ge 1 ]; then ok "$f.js talks to luci.airoha_manager ($decl refs)"
 	else bad "$f.js talks to luci.airoha_manager"; fi
 done
 
-# Splitting the Fan Control view must leave no orphan behind: the directory
-# holds exactly the four views the menu names.
-chk "view directory holds exactly 4 views" \
-	"fan_settings.js fan_status.js flowsense.js npu.js" \
+# Splitting the Fan Control and LED views must leave no orphan behind: the
+# directory holds exactly the five views the menu names.
+chk "view directory holds exactly 5 views" \
+	"fan_settings.js fan_status.js flowsense.js led_control.js npu.js" \
 	"$(ls "$VIEWS" | sort | tr '\n' ' ' | sed 's/ $//')"
+
+head_ "Views: LED control"
+cat > "$WORK/led-view-test.js" <<'NODE'
+'use strict';
+var fs = require('fs');
+var src = fs.readFileSync(process.argv[2], 'utf8');
+src = src.replace('return view.extend({', 'var __def = view.extend({');
+src += '\nreturn __def;\n';
+var calls = [];
+var changes = {};
+var failApply = false;
+var notified = null;
+var doc = {
+	getElementById: function() { return null; },
+	createElement: function() { return { textContent: '' }; },
+	head: { appendChild: function() {} },
+	body: null,
+	querySelector: function() { return null; },
+	querySelectorAll: function() { return []; }
+};
+var win = {
+	location: { reload: function() { calls.push('reload'); } },
+	getComputedStyle: function() {
+		return { backgroundColor: '', getPropertyValue: function() { return ''; } };
+	},
+	devicePixelRatio: 1
+};
+var view = { extend: function(x) { return x; } };
+var form = {};
+var uci = {
+	load: function(c) { calls.push('load:' + c); return Promise.resolve(); },
+	changes: function() { return Promise.resolve(changes); },
+	apply: function() {
+		calls.push('apply');
+		return failApply ? Promise.reject(new Error('boom')) : Promise.resolve();
+	}
+};
+var rpc = {
+	declare: function(def) {
+		calls.push('declare:' + def.object + '.' + def.method + ':' + def.params.join(','));
+		return function(name, action) {
+			calls.push('rc:' + name + ':' + action);
+			return Promise.resolve();
+		};
+	}
+};
+var ui = { addNotification: function(a, b, type) { notified = type; } };
+function E(tag, attrs, children) { return { tag: tag, attrs: attrs, children: children }; }
+function _(s) { return { format: function(a) { return s + ':' + a; } }; }
+var mod = new Function('view','form','rpc','uci','ui','E','window','document','_', src)(
+	view, form, rpc, uci, ui, E, win, doc, _);
+var obj = Object.assign({}, mod, {
+	handleSave: function() { calls.push('save'); return Promise.resolve(); }
+});
+function has(call) { return calls.indexOf(call) !== -1; }
+function reset() { calls.length = 0; changes = {}; failApply = false; notified = null; }
+
+(async function() {
+	if (!has('declare:rc.init:name,action'))
+		throw new Error('rc.init rpc not declared with name/action');
+
+	reset();
+	await mod.load();
+	if (!has('load:ledcontrol'))
+		throw new Error('load did not load uci config ledcontrol');
+
+	reset();
+	changes = { ledcontrol: [['global', 'status_leds']] };
+	await obj.handleSaveApply();
+	var order = ['save', 'apply', 'rc:ledcontrol:restart', 'reload'];
+	var last = -1;
+	order.forEach(function(c) {
+		var i = calls.indexOf(c);
+		if (i === -1) throw new Error('missing call ' + c + ' in ' + calls.join(','));
+		if (i < last) throw new Error('out of order ' + calls.join(','));
+		last = i;
+	});
+
+	reset();
+	await obj.handleSaveApply();
+	if (has('apply')) throw new Error('apply called with no pending changes');
+	if (!has('rc:ledcontrol:restart')) throw new Error('restart missing without changes');
+	if (!has('reload')) throw new Error('reload missing without changes');
+
+	reset();
+	failApply = true;
+	changes = { ledcontrol: [['global', 'net_leds']] };
+	await obj.handleSaveApply();
+	if (notified !== 'error') throw new Error('apply failure not reported');
+	if (has('reload')) throw new Error('reload called after apply failure');
+
+	console.log('ok');
+})().catch(function(e) { console.error(e.message); process.exit(1); });
+NODE
+if node "$WORK/led-view-test.js" "$VIEWS/led_control.js" >/dev/null 2>"$WORK/led-view-test.err"; then
+	ok "LED view loads UCI, applies changes and restarts ledcontrol"
+else
+	bad "LED view loads UCI, applies changes and restarts ledcontrol" \
+		"$(head -3 "$WORK/led-view-test.err")"
+fi
 
 head_ "Views: FlowSense WAN error delta"
 cat > "$WORK/compass-test.js" <<'NODE'
@@ -506,20 +741,20 @@ for p in $(jq_ '" ".join(v["action"]["path"] for v in d.values() if v.get("actio
 	else bad "menu view $p exists"; fi
 done
 
-# Four view nodes: the two leaf tabs, and the two halves of Fan Control. The
+# Five view nodes: the three leaf tabs and the two halves of Fan Control. The
 # Fan Control node itself is a firstchild, so it carries no view.
-chk "menu declares 4 views" "4" "$(jq_ 'sum(1 for v in d.values() if v.get("action",{}).get("type")=="view")' < "$MENU")"
+chk "menu declares 5 views" "5" "$(jq_ 'sum(1 for v in d.values() if v.get("action",{}).get("type")=="view")' < "$MENU")"
 
-# The three top-level tabs and the two Fan Control sub-tabs are counted
-# separately: the direct children of the menu root, then the children one level
-# below it. Fan Control itself is a firstchild node, so it carries no view.
+# The four top-level tabs (the Fan Control sub-tabs are counted separately:
+# the direct children of the menu root, then the children one level below it).
+# Fan Control itself is a firstchild node, so it carries no view.
 chk "fan node is a firstchild" "firstchild" \
 	"$(jq_ 'd["admin/services/airoha-manager/fan"]["action"]["type"]' < "$MENU")"
 
-# The three top-level titles are the ones the spec fixes, in the order the menu
+# The four top-level titles are the ones the spec fixes, in the order the menu
 # shows them (the "order" field, not the node name).
 chk "menu tab order and titles" \
-	"NPU Status|FlowSense|Fan Control" \
+	"NPU Status|FlowSense|Fan Control|LED Control" \
 	"$(jq_ '"|".join(d[k]["title"] for k in sorted([k for k in d if k.startswith("admin/services/airoha-manager/") and k.count("/") == 3], key=lambda k: d[k]["order"]))' < "$MENU")"
 
 chk "fan sub-tab order and titles" \
@@ -530,6 +765,9 @@ chk "fan sub-tab order and titles" \
 chk "fan sub-tab view paths" \
 	"airoha_manager/fan_status|airoha_manager/fan_settings" \
 	"$(jq_ '"|".join(d[k]["action"]["path"] for k in sorted([k for k in d if k.startswith("admin/services/airoha-manager/fan/")], key=lambda k: d[k]["order"]))' < "$MENU")"
+
+chk "LED tab view path and order" "airoha_manager/led_control|4" \
+	"$(jq_ 'd["admin/services/airoha-manager/led"]["action"]["path"] + "|" + str(d["admin/services/airoha-manager/led"]["order"])' < "$MENU")"
 
 # Every method the ACL grants must be one the backend declares. A grant for a
 # method that does not exist is a silently dead permission; a method with no
@@ -546,8 +784,16 @@ chk "ACL grants no method the backend lacks" "" "$extra"
 ungranted=$(comm -13 "$WORK/acl.methods" "$WORK/backend.methods" | tr '\n' ' ')
 chk "every backend method is granted read or write" "" "$ungranted"
 
-chk "ACL registers both uci configs" "fan npu-monitor" \
+chk "ACL registers both uci configs" "fan ledcontrol npu-monitor" \
 	"$(jq_ '" ".join(sorted(d["luci-app-airoha-manager"]["read"]["uci"]))' < "$ACL")"
+
+chk "ACL write uci configs" "fan ledcontrol npu-monitor" \
+	"$(jq_ '" ".join(sorted(d["luci-app-airoha-manager"]["write"]["uci"]))' < "$ACL")"
+
+chk "ACL read rc.list for the LED view" "list" \
+	"$(jq_ '" ".join(d["luci-app-airoha-manager"]["read"]["ubus"]["rc"])' < "$ACL")"
+chk "ACL write rc.init for the LED view" "init" \
+	"$(jq_ '" ".join(d["luci-app-airoha-manager"]["write"]["ubus"]["rc"])' < "$ACL")"
 
 # --------------------------------------------------------------------------
 head_ "i18n"
@@ -574,6 +820,14 @@ chk "every .po entry is translated" "0" "$empty"
 # FlowSense view now carries; pin the reported one end to end.
 for pair in 'Airoha Manager|Airoha管理中心' 'NPU Status|NPU状态' \
             'FlowSense|流程传感器' 'Fan Control|风扇控制' \
+            'LED Control|灯光控制' \
+            'Turn the device status LEDs and the network port LEDs on or off independently.|可分别打开或关闭设备指示灯与网口指示灯。' \
+            'Global Settings|全局设置' \
+            'Enable Status LEDs|启用设备指示灯' \
+            'Controls the device status LEDs, such as the power, Wi-Fi or USB indicators.|控制设备指示灯，例如电源、Wi-Fi、USB 等指示灯。' \
+            'Enable Network Port LEDs|启用网口指示灯' \
+            'Controls the network port LEDs, identified by "wan", "lan", "port", "eth", "sw" or "gphy" in their name. Wi-Fi LEDs are status LEDs.|控制网口指示灯，即名称中包含 "wan"、"lan"、"port"、"eth"、"sw" 或 "gphy" 的 LED；Wi-Fi 指示灯属于设备指示灯。' \
+            'Failed to apply the LED settings: %s|应用 LED 设置失败：%s' \
             'Status|状态' 'Settings|设置' \
             'Ghost Shaper Active|CAKE 整形器被绕过' \
             'Physical Bottleneck|物理层瓶颈' \
@@ -581,13 +835,16 @@ for pair in 'Airoha Manager|Airoha管理中心' 'NPU Status|NPU状态' \
             'HW offload is enabled but ISP latency is high. Latency management may be skipped by hardware acceleration.|已启用硬件卸载，但 ISP 延迟偏高。硬件加速可能会跳过延迟管理。'; do
 	id=${pair%%|*}; want=${pair##*|}
 	got=$(python3 - "$PO" "$id" <<'PY'
-import re, sys
+import json, re, sys
 po = open(sys.argv[1], encoding='utf-8').read().split('\n')
-key = '"%s"' % sys.argv[2]
+key = json.dumps(sys.argv[2], ensure_ascii=False)
 for i, l in enumerate(po):
     if l == 'msgid ' + key:
         m = re.match(r'^msgstr "(.*)"$', po[i+1])
-        print(m.group(1) if m else '')
+        if m:
+            print(json.loads('"' + m.group(1) + '"'))
+        else:
+            print('')
         break
 PY
 )
@@ -646,27 +903,30 @@ else
 	mkdir -p "$EXT"
 	"$APKBIN" --allow-untrusted extract --no-chown --destination "$EXT" "$APK" >/dev/null 2>&1
 
-	for f in etc/init.d/fan etc/init.d/npu-jitter usr/libexec/npu-jitter-daemon \
+	for f in etc/init.d/fan etc/init.d/ledcontrol etc/init.d/npu-jitter \
+	         usr/libexec/npu-jitter-daemon \
 	         usr/libexec/rpcd/luci.airoha_manager etc/uci-defaults/30-luci-app-airoha-manager; do
 		chk "packaged $f is 755" "755" "$(stat -c '%a' "$EXT/$f" 2>/dev/null)"
 	done
-	for f in etc/config/fan etc/config/npu-monitor \
+	for f in etc/config/fan etc/config/ledcontrol etc/config/npu-monitor \
 	         www/luci-static/resources/view/airoha_manager/npu.js \
 	         www/luci-static/resources/view/airoha_manager/flowsense.js \
 	         www/luci-static/resources/view/airoha_manager/fan_status.js \
-	         www/luci-static/resources/view/airoha_manager/fan_settings.js; do
+	         www/luci-static/resources/view/airoha_manager/fan_settings.js \
+	         www/luci-static/resources/view/airoha_manager/led_control.js; do
 		chk "packaged $f is 644" "644" "$(stat -c '%a' "$EXT/$f" 2>/dev/null)"
 	done
 
 	cf="$EXT/lib/apk/packages/luci-app-airoha-manager.conffiles"
-	for c in /etc/config/fan /etc/config/npu-monitor; do
+	for c in /etc/config/fan /etc/config/ledcontrol /etc/config/npu-monitor; do
 		if [ -f "$cf" ] && grep -qx "$c" "$cf"; then ok "$c is registered as a conffile"
 		else bad "$c is registered as a conffile" "$(cat "$cf" 2>/dev/null)"; fi
 	done
 
 	# postinst/prerm are folded into the generated maintainer scripts.
 	dump=$("$APKBIN" adbdump "$APK" 2>/dev/null)
-	for cmd in 'fan enable' 'fan start' 'npu-jitter enable' 'npu-jitter start' 'rpcd reload'; do
+	for cmd in 'fan enable' 'fan start' 'ledcontrol enable' 'ledcontrol start' \
+	           'npu-jitter enable' 'npu-jitter start' 'rpcd reload'; do
 		if printf '%s' "$dump" | grep -q "$cmd"; then ok "post-install runs: $cmd"
 		else bad "post-install runs: $cmd"; fi
 	done
@@ -681,19 +941,20 @@ else
 	line_chmod=$(printf '%s' "$dump" | grep -n 'chmod 0755 /etc/init.d/fan' | head -1 | cut -d: -f1)
 	line_exec=$(printf '%s' "$dump" | grep -n 'fan enable' | head -1 | cut -d: -f1)
 	if [ -n "$line_chmod" ] && [ -n "$line_exec" ] && [ "$line_chmod" -lt "$line_exec" ]; then
-		ok "post-install chmods the four files before executing them"
+		ok "post-install chmods the executables before executing them"
 	else
-		bad "post-install chmods the four files before executing them" \
+		bad "post-install chmods the executables before executing them" \
 			"chmod at ${line_chmod:-none}, exec at ${line_exec:-none}"
 	fi
 	chmod_cmd=$(printf '%s' "$dump" | sed -n '/chmod 0755 \/etc\/init\.d\/fan/,/2>\/dev\/null/p')
-	for f in /etc/init.d/fan /etc/init.d/npu-jitter /usr/libexec/npu-jitter-daemon \
-	         /usr/libexec/rpcd/luci.airoha_manager; do
+	for f in /etc/init.d/fan /etc/init.d/ledcontrol /etc/init.d/npu-jitter \
+	         /usr/libexec/npu-jitter-daemon /usr/libexec/rpcd/luci.airoha_manager; do
 		if printf '%s' "$chmod_cmd" | grep -q -- "$f"; then ok "post-install chmod covers $f"
 		else bad "post-install chmod covers $f"; fi
 	done
 
-	for cmd in 'fan stop' 'fan disable' 'npu-jitter stop' 'npu-jitter disable'; do
+	for cmd in 'fan stop' 'fan disable' 'ledcontrol stop' 'ledcontrol disable' \
+	           'npu-jitter stop' 'npu-jitter disable'; do
 		if printf '%s' "$dump" | grep -q "$cmd"; then ok "pre-deinstall runs: $cmd"
 		else bad "pre-deinstall runs: $cmd"; fi
 	done

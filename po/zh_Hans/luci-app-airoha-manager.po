@@ -152,6 +152,12 @@ msgstr "保守模式"
 msgid "Control Mode"
 msgstr "控制模式"
 
+msgid "Controls the device status LEDs, such as the power, Wi-Fi or USB indicators."
+msgstr "控制设备指示灯，例如电源、Wi-Fi、USB 等指示灯。"
+
+msgid "Controls the network port LEDs, identified by \"wan\", \"lan\", \"port\", \"eth\", \"sw\" or \"gphy\" in their name. Wi-Fi LEDs are status LEDs."
+msgstr "控制网口指示灯，即名称中包含 \"wan\"、\"lan\"、\"port\"、\"eth\"、\"sw\" 或 \"gphy\" 的 LED；Wi-Fi 指示灯属于设备指示灯。"
+
 msgid "Cooling priority"
 msgstr "散热优先"
 
@@ -209,6 +215,12 @@ msgstr "丢包："
 msgid "ERROR"
 msgstr "错误"
 
+msgid "Enable Network Port LEDs"
+msgstr "启用网口指示灯"
+
+msgid "Enable Status LEDs"
+msgstr "启用设备指示灯"
+
 msgid "Enabled"
 msgstr "已启用"
 
@@ -223,6 +235,9 @@ msgstr "一般"
 
 msgid "FREQ"
 msgstr "频率"
+
+msgid "Failed to apply the LED settings: %s"
+msgstr "应用 LED 设置失败：%s"
 
 msgid "Failed to set ping target"
 msgstr "设置 Ping 目标失败"
@@ -260,11 +275,14 @@ msgstr "良好"
 msgid "Ghost Shaper Active"
 msgstr "CAKE 整形器被绕过"
 
+msgid "Global Settings"
+msgstr "全局设置"
+
 msgid "Good"
 msgstr "良好"
 
-msgid "Grant access to the Airoha management centre (NPU status, FlowSense offload & PPE monitor, fan control)"
-msgstr "授予 Airoha 管理中心（NPU 状态、流程传感器卸载与 PPE 监控、风扇控制）的访问权限"
+msgid "Grant access to the Airoha management centre (NPU status, FlowSense offload & PPE monitor, fan control, LED control)"
+msgstr "授予 Airoha 管理中心（NPU 状态、流程传感器卸载与 PPE 监控、风扇控制、灯光控制）的访问权限"
 
 msgid "HEALTHY"
 msgstr "健康"
@@ -325,6 +343,9 @@ msgstr "LAN2（USXGMII 10G）"
 
 msgid "LATENCY"
 msgstr "延迟"
+
+msgid "LED Control"
+msgstr "灯光控制"
 
 msgid "LOAD"
 msgstr "负载"
@@ -592,6 +613,9 @@ msgstr "转换后"
 
 msgid "Turn off"
 msgstr "请关闭"
+
+msgid "Turn the device status LEDs and the network port LEDs on or off independently."
+msgstr "可分别打开或关闭设备指示灯与网口指示灯。"
 
 msgid "Type"
 msgstr "类型"

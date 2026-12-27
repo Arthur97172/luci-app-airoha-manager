@@ -50,5 +50,16 @@
 			"type": "view",
 			"path": "airoha_manager/fan_settings"
 		}
+	},
+	"admin/services/airoha-manager/led": {
+		"title": "LED Control",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "airoha_manager/led_control"
+		},
+		"depends": {
+			"uci": { "ledcontrol": true }
+		}
 	}
 }

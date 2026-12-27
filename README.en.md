@@ -2,7 +2,7 @@
 
 # Airoha Manager
 
-`luci-app-airoha-manager` is a LuCI management application for Airoha AN7581 / W1700K class devices. It merges three previously separate applications — `luci-app-airoha-npu`, `luci-app-airoha-flowsense` and `luci-app-airoha-fancontrol` — into a single package behind a single menu entry, under **Services → Airoha Manager**.
+`luci-app-airoha-manager` is a LuCI management application for Airoha AN7581 / W1700K class devices. It merges four previously separate applications — `luci-app-airoha-npu`, `luci-app-airoha-flowsense`, `luci-app-airoha-fancontrol` and `luci-app-ledcontrol` — into a single package behind a single menu entry, under **Services → Airoha Manager**.
 
 The interface language follows LuCI: English when LuCI runs in English, Simplified Chinese when it runs in Simplified Chinese. The Chinese interface comes from the separate `luci-i18n-airoha-manager-zh-cn` translation package, which builds and installs on its own.
 
@@ -19,7 +19,7 @@ apk add --allow-untrusted luci-i18n-airoha-manager-zh-cn-*.apk
 
 The second package is the Simplified Chinese translation; install it only if you want a Chinese interface. The first one alone gives you English.
 
-The menu entry then appears under **Services → Airoha Manager**. The post-install script enables and starts the `fan` and `npu-jitter` services, reloads rpcd and clears the LuCI caches. If the menu does not show up straight away, refresh the page or log in again.
+The menu entry then appears under **Services → Airoha Manager**. The post-install script enables and starts the `fan`, `ledcontrol` and `npu-jitter` services, reloads rpcd and clears the LuCI caches. If the menu does not show up straight away, refresh the page or log in again.
 
 ### Option 2: build from source
 
@@ -38,10 +38,10 @@ The artifacts land in `bin/packages/<arch>/base/`; install them as in Option 1.
 
 **With the OpenWrt SDK**
 
-Using the OpenWrt SDK (`openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64`):
+Using the OpenWrt SDK (`openwrt-sdk-airoha-an7581_gcc-15.3.0_musl.Linux-x86_64`):
 
 ```sh
-bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64
+bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-15.3.0_musl.Linux-x86_64
 ```
 
 The script links this repository into the SDK's `package/` directory, enables `CONFIG_PACKAGE_luci-app-airoha-manager=m`, then builds the main package and the Chinese translation. The artifacts land in `bin/packages/<arch>/base/` as well.
@@ -50,7 +50,7 @@ The script links this repository into the SDK's `package/` directory, enables `C
 
 ## Features
 
-All three tabs share one rpcd backend, `luci.airoha_manager` (34 methods), so the package needs a single ACL grant and a single copy of the hardware access code.
+Four tabs share one menu entry. NPU Status, FlowSense and Fan Control share the rpcd backend `luci.airoha_manager` (34 methods), so the package needs a single ACL grant and a single copy of the hardware access code; LED Control uses the standard `ledcontrol` UCI configuration and service.
 
 ### 1. NPU Status
 
@@ -90,6 +90,13 @@ Split into two sub-tabs, **Status** and **Settings**.
 
 Requires an NCT7802 hardware monitoring chip; without one the page reports the driver as unavailable
 
+### 4. LED Control
+
+- **Status LEDs**: independently switch the power, Wi-Fi, USB and other status indicators
+- **Network port LEDs**: independently switch LEDs whose names contain `wan`, `lan`, `port`, `eth`, `sw` or `gphy`; Wi-Fi LEDs belong to the status group
+- **Immediate effect**: Save & Apply restarts the `ledcontrol` service without rebooting the device
+- Stored in `/etc/config/ledcontrol`, with automatic migration of the legacy single `enable` option
+
 ## Requirements
 
 - OpenWrt (a snapshot using the apk package manager)
@@ -101,17 +108,18 @@ Requires an NCT7802 hardware monitoring chip; without one the page reports the d
 
 ```
 Makefile                                          package definition
-htdocs/luci-static/resources/view/airoha_manager/ the four views: npu.js / flowsense.js / fan_status.js / fan_settings.js
+htdocs/luci-static/resources/view/airoha_manager/ the five views: npu.js / flowsense.js / fan_status.js / fan_settings.js / led_control.js
 po/templates/                                     .pot template
 po/zh_Hans/                                       Simplified Chinese translation
 root/etc/init.d/fan                               fan service
+root/etc/init.d/ledcontrol                        LED control service
 root/etc/init.d/npu-jitter                        jitter measurement service
 root/usr/libexec/npu-jitter-daemon                jitter measurement daemon
 root/usr/libexec/rpcd/luci.airoha_manager         rpcd backend (34 methods)
 root/usr/share/luci/menu.d/                       menu definition
 root/usr/share/rpcd/acl.d/                        ACL definition
-root/etc/config/                                  default configuration: fan / npu-monitor
-root/etc/uci-defaults/                            repairs executable modes after install
+root/etc/config/                                  default configuration: fan / ledcontrol / npu-monitor
+root/etc/uci-defaults/                            repairs executable modes and migrates LED configuration
 root/lib/upgrade/keep.d/                          sysctl configuration kept across upgrades
 tools/build.sh                                    build script
 tools/test.sh                                     test script
@@ -128,7 +136,7 @@ Each commit increments the patch version of `PKG_VERSION` (`1.0.3` → `1.0.4` �
 bash tools/test.sh
 ```
 
-The suite covers the package layout and file modes, the Makefile's include ordering, the backend helpers and all 34 methods, the four views, the menu and ACL definitions and translation consistency — and it unpacks the `.apk` files that were actually built to check their contents.
+The suite covers the package layout and file modes, the Makefile's include ordering, the backend helpers and all 34 methods, the five views, the LED service classification and UCI migration, the menu and ACL definitions and translation consistency — and it unpacks the `.apk` files that were actually built to check their contents.
 
 ## License
 

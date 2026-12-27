@@ -2,7 +2,7 @@
 
 # Airoha管理中心
 
-`luci-app-airoha-manager` 是面向 Airoha AN7581 / W1700K 一类设备的 LuCI 管理应用。它把原先三个独立的应用 —— `luci-app-airoha-npu`、`luci-app-airoha-flowsense`、`luci-app-airoha-fancontrol` —— 合并为一个软件包、一个菜单入口，位于 **服务 → Airoha管理中心**。
+`luci-app-airoha-manager` 是面向 Airoha AN7581 / W1700K 一类设备的 LuCI 管理应用。它把原先四个独立的应用 —— `luci-app-airoha-npu`、`luci-app-airoha-flowsense`、`luci-app-airoha-fancontrol`、`luci-app-ledcontrol` —— 合并为一个软件包、一个菜单入口，位于 **服务 → Airoha管理中心**。
 
 界面语言自动跟随 LuCI：LuCI 为英文时显示英文，为简体中文时显示简体中文。中文界面由独立的语言包 `luci-i18n-airoha-manager-zh-cn` 提供，可单独编译、单独安装。
 
@@ -19,7 +19,7 @@ apk add --allow-untrusted luci-i18n-airoha-manager-zh-cn-*.apk
 
 第二条是简体中文语言包，只有需要中文界面时才安装；使用英文界面只需第一条。
 
-安装完成后，菜单会出现在 **服务 → Airoha管理中心**。postinst 会自动启用并启动 `fan` 与 `npu-jitter` 两个服务、重载 rpcd，并清理 LuCI 缓存。若菜单没有立即出现，刷新页面或重新登录即可。
+安装完成后，菜单会出现在 **服务 → Airoha管理中心**。postinst 会自动启用并启动 `fan`、`ledcontrol` 与 `npu-jitter` 三个服务、重载 rpcd，并清理 LuCI 缓存。若菜单没有立即出现，刷新页面或重新登录即可。
 
 ### 方式二：从源码编译
 
@@ -38,10 +38,10 @@ make package/luci-app-airoha-manager/compile V=s
 
 **使用 OpenWrt SDK 编译**
 
-使用 OpenWrt SDK（`openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64`）：
+使用 OpenWrt SDK（`openwrt-sdk-airoha-an7581_gcc-15.3.0_musl.Linux-x86_64`）：
 
 ```sh
-bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64
+bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-15.3.0_musl.Linux-x86_64
 ```
 
 脚本会把本仓库软链接进 SDK 的 `package/` 目录，启用 `CONFIG_PACKAGE_luci-app-airoha-manager=m`，然后编译主包与中文语言包，产物同样位于 `bin/packages/<架构>/base/`。
@@ -50,7 +50,7 @@ bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86
 
 ## 功能简介
 
-三个标签页共用一个 rpcd 后端 `luci.airoha_manager`（共 34 个方法），因此只需要一条 ACL 授权、一份硬件访问代码。
+四个标签页共用同一个菜单入口。NPU状态、流程传感器与风扇控制共用一个 rpcd 后端 `luci.airoha_manager`（共 34 个方法），因此只需要一条 ACL 授权、一份硬件访问代码；灯光控制沿用标准的 `ledcontrol` UCI 配置与服务。
 
 ### 一、NPU状态
 
@@ -90,6 +90,13 @@ bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86
 
 需要设备具备 NCT7802 硬件监控芯片，否则该页会显示"驱动不可用"
 
+### 四、灯光控制
+
+- **设备指示灯**：独立控制电源、Wi-Fi、USB 等状态指示灯
+- **网口指示灯**：独立控制名称中带有 `wan`、`lan`、`port`、`eth`、`sw` 或 `gphy` 的 LED；Wi-Fi 指示灯归入设备指示灯
+- **立即生效**：点击"保存并应用"后自动重启 `ledcontrol` 服务，无需重启设备
+- 配置保存在 `/etc/config/ledcontrol`，兼容旧版单独的 `enable` 选项并自动迁移
+
 ## 环境要求
 
 - OpenWrt（使用 apk 包管理器的快照版本）
@@ -101,17 +108,18 @@ bash tools/build.sh /path/to/openwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86
 
 ```
 Makefile                                          包定义
-htdocs/luci-static/resources/view/airoha_manager/ 四个页面 npu.js / flowsense.js / fan_status.js / fan_settings.js
+htdocs/luci-static/resources/view/airoha_manager/ 五个页面 npu.js / flowsense.js / fan_status.js / fan_settings.js / led_control.js
 po/templates/                                     .pot 模板
 po/zh_Hans/                                       简体中文翻译
 root/etc/init.d/fan                               风扇服务
+root/etc/init.d/ledcontrol                        灯光控制服务
 root/etc/init.d/npu-jitter                        抖动测量服务
 root/usr/libexec/npu-jitter-daemon                抖动测量守护进程
 root/usr/libexec/rpcd/luci.airoha_manager         rpcd 后端（34 个方法）
 root/usr/share/luci/menu.d/                       菜单定义
 root/usr/share/rpcd/acl.d/                        权限定义
-root/etc/config/                                  默认配置 fan / npu-monitor
-root/etc/uci-defaults/                            安装后修复可执行文件权限
+root/etc/config/                                  默认配置 fan / ledcontrol / npu-monitor
+root/etc/uci-defaults/                            安装后修复可执行文件权限并迁移灯光配置
 root/lib/upgrade/keep.d/                          卸载/升级时保留的 sysctl 配置
 tools/build.sh                                    构建脚本
 tools/test.sh                                     测试脚本
@@ -128,7 +136,7 @@ tools/check-i18n.js                               翻译一致性检查
 bash tools/test.sh
 ```
 
-覆盖包布局与文件权限、Makefile 的 include 时序、后端 helper 行为与全部 34 个方法、四个前端页面、菜单与 ACL 定义、翻译目录一致性，并对实际构建出的 `.apk` 做解包校验。
+覆盖包布局与文件权限、Makefile 的 include 时序、后端 helper 行为与全部 34 个方法、五个前端页面、灯光服务的分类与 UCI 迁移、菜单与 ACL 定义、翻译目录一致性，并对实际构建出的 `.apk` 做解包校验。
 
 ## 许可证
 
