@@ -351,7 +351,7 @@ msgid "MAX"
 msgstr "最大"
 
 msgid "MESH POINT"
-msgstr "MESH 节点"
+msgstr "MESH节点"
 
 msgid "MODE detecting..."
 msgstr "模式检测中..."
