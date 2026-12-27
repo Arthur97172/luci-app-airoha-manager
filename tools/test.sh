@@ -104,7 +104,7 @@ for blk in conffiles postinst prerm postrm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.5' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.6' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -799,6 +799,44 @@ if node "$WORK/led-view-test.js" "$VIEWS/led_control.js" >/dev/null 2>"$WORK/led
 else
 	bad "LED view loads UCI, applies changes and restarts ledcontrol" \
 		"$(head -3 "$WORK/led-view-test.err")"
+fi
+
+head_ "Views: LED control checkbox styling"
+cat > "$WORK/led-css-test.js" <<'NODE'
+'use strict';
+var fs = require('fs');
+var src = fs.readFileSync(process.argv[2], 'utf8');
+var m = src.match(/var ledCSS = '((?:\\[\s\S]|[^'\\])*)';/);
+if (!m) {
+	console.error('could not extract ledCSS');
+	process.exit(1);
+}
+var css = new Function("return '" + m[1] + "'")();
+
+// The generic text-input sizing rule must not match checkboxes; it turned
+// each Flag checkbox into a stretched 38px-high rectangle.
+if (/\.led-control \.cbi-value-field input\s*\{/.test(css))
+	throw new Error('generic input rule still matches checkboxes');
+if (/\.led-control \.cbi-value-field input:hover\s*\{/.test(css))
+	throw new Error('generic input hover rule still matches checkboxes');
+if (/\.led-control \.cbi-value-field input:focus\s*\{/.test(css))
+	throw new Error('generic input focus rule still matches checkboxes');
+if (!/\.led-control \.cbi-value-field input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\)\{[^}]*min-height:38px/.test(css))
+	throw new Error('text inputs lost their sizing rule');
+
+// Checkboxes are 20px squares and the checked state uses the bright blue fill.
+if (!/\.led-control \.cbi-value-field input\[type="checkbox"\]\{[^}]*width:20px!important;height:20px!important;min-height:0/.test(css))
+	throw new Error('checkbox is not a fixed 20px square');
+if (!/\.led-control \.cbi-value-field input\[type="checkbox"\]:checked\{[^}]*background-color:var\(--fan-blue\)/.test(css))
+	throw new Error('checked checkbox lacks the accent fill');
+
+console.log('ok');
+NODE
+if node "$WORK/led-css-test.js" "$VIEWS/led_control.js" >/dev/null 2>"$WORK/led-css-test.err"; then
+	ok "LED checkboxes stay square and show a clear checked color"
+else
+	bad "LED checkboxes stay square and show a clear checked color" \
+		"$(head -3 "$WORK/led-css-test.err")"
 fi
 
 head_ "Views: FlowSense WAN error delta"

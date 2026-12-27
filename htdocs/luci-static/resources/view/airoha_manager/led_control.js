@@ -30,9 +30,13 @@ var ledCSS = '\
 .led-control .cbi-value-title{color:var(--fan-text);font-size:13px;font-weight:600;line-height:1.35}\
 .led-control .cbi-value-description{display:block;color:var(--fan-muted);font-size:11px;font-weight:400;line-height:1.45;margin-top:5px}\
 .led-control .cbi-value-field{min-width:0}\
-.led-control .cbi-value-field input{width:100%;box-sizing:border-box;min-height:38px;padding:8px 11px;border:1px solid var(--fan-border);border-radius:7px;background:var(--fan-input-bg);color:var(--fan-text);font-size:13px;transition:border-color .18s,box-shadow .18s,background .18s}\
-.led-control .cbi-value-field input:hover{border-color:var(--fan-blue)}\
-.led-control .cbi-value-field input:focus{border-color:var(--fan-blue);background:var(--fan-card-bg);box-shadow:0 0 0 3px rgba(0,200,255,.14);outline:0}\
+.led-control .cbi-value-field input:not([type="checkbox"]):not([type="radio"]){width:100%;box-sizing:border-box;min-height:38px;padding:8px 11px;border:1px solid var(--fan-border);border-radius:7px;background:var(--fan-input-bg);color:var(--fan-text);font-size:13px;transition:border-color .18s,box-shadow .18s,background .18s}\
+.led-control .cbi-value-field input:not([type="checkbox"]):not([type="radio"]):hover{border-color:var(--fan-blue)}\
+.led-control .cbi-value-field input:not([type="checkbox"]):not([type="radio"]):focus{border-color:var(--fan-blue);background:var(--fan-card-bg);box-shadow:0 0 0 3px rgba(0,200,255,.14);outline:0}\
+.led-control .cbi-value-field input[type="checkbox"]{width:20px!important;height:20px!important;min-height:0;padding:0;margin:0;border:2px solid var(--fan-border);border-radius:6px;background-color:var(--fan-input-bg);accent-color:var(--fan-blue);box-sizing:border-box;cursor:pointer;vertical-align:middle;transition:border-color .18s,background-color .18s,box-shadow .18s}\
+.led-control .cbi-value-field input[type="checkbox"]:hover{border-color:var(--fan-blue)}\
+.led-control .cbi-value-field input[type="checkbox"]:focus-visible{outline:0;border-color:var(--fan-blue);box-shadow:0 0 0 3px rgba(0,200,255,.22)}\
+.led-control .cbi-value-field input[type="checkbox"]:checked{border-color:var(--fan-blue);background-color:var(--fan-blue);box-shadow:0 0 0 3px rgba(0,200,255,.18)}\
 .led-control .cbi-value.hidden{display:none!important}\
 @media(max-width:640px){.led-control{padding-bottom:12px}.led-control .cbi-section{padding:13px;margin:11px 0!important}.led-control .cbi-value{display:block;padding:11px 0}.led-control .cbi-value-title{display:block;margin-bottom:7px}.led-control .cbi-value-field{margin-left:0!important}}\
 ';
