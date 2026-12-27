@@ -614,6 +614,9 @@ msgstr "VLAN 标签卸载"
 msgid "WAN (USXGMII 10G)"
 msgstr "WAN（USXGMII 10G）"
 
+msgid "WAN Latency"
+msgstr "WAN 延迟"
+
 msgid "WARN"
 msgstr "警告"
 

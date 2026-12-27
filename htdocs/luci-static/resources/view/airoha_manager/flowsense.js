@@ -653,7 +653,7 @@ function compassState(bypass, hwBuf, jitter, wan, wifi, bridge, mode) {
 
 /* ── WAN Latency Dial (replaces the old quadrant compass) ── */
 function escSvg(s) {
-	return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+	return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\x22/g,'&quot;').replace(/\x27/g,'&#39;');
 }
 
 function buildLatencyTacho(cs, jitter) {

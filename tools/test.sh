@@ -105,7 +105,7 @@ for blk in conffiles postinst prerm postrm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.5' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.6' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -1285,7 +1285,8 @@ for pair in 'Airoha Manager|Airoha管理中心' 'NPU Status|NPU状态' \
             'Ghost Shaper Active|CAKE 整形器被绕过' \
             'Physical Bottleneck|物理层瓶颈' \
             'NPU Bypass Detected|检测到 NPU 旁路' \
-            'HW offload is enabled but ISP latency is high. Latency management may be skipped by hardware acceleration.|已启用硬件卸载，但 ISP 延迟偏高。硬件加速可能会跳过延迟管理。'; do
+            'HW offload is enabled but ISP latency is high. Latency management may be skipped by hardware acceleration.|已启用硬件卸载，但 ISP 延迟偏高。硬件加速可能会跳过延迟管理。' \
+            'WAN Latency|WAN 延迟'; do
 	id=${pair%%|*}; want=${pair##*|}
 	got=$(python3 - "$PO" "$id" <<'PY'
 import json, re, sys

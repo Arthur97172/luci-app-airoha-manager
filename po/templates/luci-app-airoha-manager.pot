@@ -613,6 +613,9 @@ msgstr ""
 msgid "WAN (USXGMII 10G)"
 msgstr ""
 
+msgid "WAN Latency"
+msgstr ""
+
 msgid "WARN"
 msgstr ""
 
