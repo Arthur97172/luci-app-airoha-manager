@@ -164,6 +164,9 @@ msgstr "散热优先"
 msgid "Critical"
 msgstr "严重"
 
+msgid "Cumulative"
+msgstr "累计"
+
 msgid "Current Frequency"
 msgstr "当前频率"
 

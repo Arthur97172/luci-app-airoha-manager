@@ -14,7 +14,8 @@ var _prevWifiRetry   = {};    // keyed by band_idx: {tx_packets, tx_retries}
 var _maxWifiThroughput = 1000; // legacy; superseded by per-band maxMbps in bandInfo
 var _prevEthBytes    = {};    // iface -> {tx, rx, time}
 var _maxEthMbps      = {};    // iface -> peak Mbps seen; grows, never shrinks
-var _prevWanErrors   = null;  // cumulative WAN rx+tx errors from the previous sample
+var _prevWanRxErrors = null;  // cumulative WAN rx errors from the previous sample
+var _prevWanTxErrors = null;  // cumulative WAN tx errors from the previous sample
 
 /* ── RPC Declarations ── */
 var callGetOverview     = rpc.declare({ object: 'luci.airoha_manager', method: 'getOverview' });
@@ -675,6 +676,8 @@ function compassState(bypass, hwBuf, jitter, wan, wifi, bridge, mode) {
 
 	// Integrity / errors
 	var errCount = 0;
+	var rxErrDelta = 0;
+	var txErrDelta = 0;
 	var eastAlarm = false;
 	var worstSignal = 0;  // dBm — 0 means no data; always negative when valid
 	// wbDelta holds per-band signal data; stored in cs so both render paths share it.
@@ -684,10 +687,15 @@ function compassState(bypass, hwBuf, jitter, wan, wifi, bridge, mode) {
 		// value may be historical and is not by itself an alarm.  Only a rise
 		// since the previous sample triggers the alarm.
 		if (wan && (typeof wan.rx_errors === 'number' || typeof wan.tx_errors === 'number')) {
-			var totalWanErrors = (wan.rx_errors||0) + (wan.tx_errors||0);
-			if (_prevWanErrors !== null && totalWanErrors >= _prevWanErrors)
-				errCount = totalWanErrors - _prevWanErrors;
-			_prevWanErrors = totalWanErrors;
+			var rxErr = wan.rx_errors || 0;
+			var txErr = wan.tx_errors || 0;
+			if (_prevWanRxErrors !== null && rxErr >= _prevWanRxErrors)
+				rxErrDelta = rxErr - _prevWanRxErrors;
+			if (_prevWanTxErrors !== null && txErr >= _prevWanTxErrors)
+				txErrDelta = txErr - _prevWanTxErrors;
+			_prevWanRxErrors = rxErr;
+			_prevWanTxErrors = txErr;
+			errCount = rxErrDelta + txErrDelta;
 			eastAlarm = errCount > 0;
 		}
 	} else {
@@ -715,7 +723,8 @@ function compassState(bypass, hwBuf, jitter, wan, wifi, bridge, mode) {
 	return {
 		npuActive:npuActive, hwEnabled:hwEnabled, cpuPct:cpuPct, wanMbps:wanMbps,
 		hwBuf:hwBuf, mode:mode,
-		latMs:latMs, errCount:errCount, eastAlarm:eastAlarm,
+		latMs:latMs, errCount:errCount, rxErrDelta:rxErrDelta, txErrDelta:txErrDelta,
+		eastAlarm:eastAlarm,
 		wbDelta:wbDelta, worstSignal:worstSignal,
 		latColor:latencyColor(latMs),
 		eastColor: eastColor
@@ -1266,6 +1275,12 @@ function buildEthGaugeRow(ethPorts, ppe) {
 }
 
 /* ── Compass Data Cards ── */
+function wanErrorSub(cs, wan) {
+	wan = wan || {};
+	var total = (wan.rx_errors || 0) + (wan.tx_errors || 0);
+	return _('RX errors')+' Δ: '+cs.rxErrDelta+'  '+_('TX errors')+' Δ: '+cs.txErrDelta+'  '+_('Cumulative')+': '+total;
+}
+
 function renderCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode) {
 	bypass=bypass||{}; jitter=jitter||{}; wan=wan||{}; wifi=wifi||{};
 
@@ -1284,7 +1299,7 @@ function renderCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode) {
 	var eastVal, eastSub;
 	if (mode === 'router') {
 		eastVal = cs.eastAlarm ? cs.errCount+' '+_('ERROR')+(cs.errCount>1?'S':'') : _('CLEAN');
-		eastSub = _('RX errors')+': '+(wan.rx_errors||0)+'  '+_('TX errors')+': '+(wan.tx_errors||0)+'  Δ: '+cs.errCount;
+		eastSub = wanErrorSub(cs, wan);
 	} else {
 		var ws = cs.worstSignal;
 		eastVal = cs.wbDelta.length === 0 ? _('NO CLIENTS')
@@ -1355,7 +1370,7 @@ function updateCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode) {
 	if (mode === 'router') {
 		setCard(divs[1], cs.eastAlarm?cs.errCount+' '+_('ERROR')+(cs.errCount>1?'S':''):_('CLEAN'),
 			cs.eastColor,
-			_('RX errors')+': '+(wan.rx_errors||0)+'  '+_('TX errors')+': '+(wan.tx_errors||0)+'  Δ: '+cs.errCount);
+			wanErrorSub(cs, wan));
 	} else {
 		var ws2 = cs.worstSignal;
 		var bnames2 = ['2.4G','5G','6G'];

@@ -163,6 +163,9 @@ msgstr ""
 msgid "Critical"
 msgstr ""
 
+msgid "Cumulative"
+msgstr ""
+
 msgid "Current Frequency"
 msgstr ""
 

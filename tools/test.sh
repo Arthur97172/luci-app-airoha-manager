@@ -104,7 +104,7 @@ for blk in conffiles postinst prerm postrm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.6' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.7' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -845,7 +845,7 @@ cat > "$WORK/compass-test.js" <<'NODE'
 var fs = require('fs');
 var src = fs.readFileSync(process.argv[2], 'utf8');
 src = src.replace('return view.extend({', 'var __def = view.extend({');
-src += '\nreturn { compassState: compassState };\n';
+src += '\nreturn { compassState: compassState, wanErrorSub: wanErrorSub };\n';
 var fn = new Function('view', 'poll', 'rpc', 'ui', 'E', 'L', 'dom', '_', src);
 var mod = fn(
 	{ extend: function(x) { return x; } },
@@ -859,26 +859,42 @@ function call(wan) { return compassState({}, {}, {}, wan, {}, {}, 'router'); }
 
 call({});
 var b = call({ available: true, rx_errors: 895, tx_errors: 0 });
-if (b.eastAlarm) {
-	console.error('historical 895 rx_errors tripped the alarm after the empty initial render');
+if (b.eastAlarm || b.rxErrDelta !== 0 || b.txErrDelta !== 0) {
+	console.error('historical 895 rx_errors tripped the alarm after the empty initial render: ' + JSON.stringify(b));
 	process.exit(1);
 }
-var c = call({ available: true, rx_errors: 897, tx_errors: 0 });
-if (!c.eastAlarm || c.errCount !== 2) {
-	console.error('new rx_errors not detected: ' + JSON.stringify(c));
+var c = call({ available: true, rx_errors: 897, tx_errors: 1 });
+if (!c.eastAlarm || c.errCount !== 3 || c.rxErrDelta !== 2 || c.txErrDelta !== 1) {
+	console.error('new rx/tx errors not tracked per direction: ' + JSON.stringify(c));
 	process.exit(1);
 }
-var d = call({ available: true, rx_errors: 897, tx_errors: 0 });
-if (d.eastAlarm) {
-	console.error('alarm did not clear on unchanged counters');
+var d = call({ available: true, rx_errors: 897, tx_errors: 1 });
+if (d.eastAlarm || d.rxErrDelta !== 0 || d.txErrDelta !== 0) {
+	console.error('alarm did not clear on unchanged counters: ' + JSON.stringify(d));
+	process.exit(1);
+}
+var sub = mod.wanErrorSub(d, { rx_errors: 2865, tx_errors: 0 });
+var want = 'RX errors Δ: 0  TX errors Δ: 0  Cumulative: 2865';
+if (sub !== want) {
+	console.error('integrity sub mislabels lifetime totals as current errors: ' + sub);
+	process.exit(1);
+}
+var r = call({ available: true, rx_errors: 0, tx_errors: 0 });
+if (r.eastAlarm || r.rxErrDelta !== 0 || r.txErrDelta !== 0) {
+	console.error('counter reset was treated as new errors: ' + JSON.stringify(r));
+	process.exit(1);
+}
+var a = call({ available: true, rx_errors: 1, tx_errors: 0 });
+if (!a.eastAlarm || a.rxErrDelta !== 1) {
+	console.error('errors after a counter reset were not counted: ' + JSON.stringify(a));
 	process.exit(1);
 }
 console.log('ok');
 NODE
 if node "$WORK/compass-test.js" "$VIEWS/flowsense.js" >/dev/null 2>"$WORK/compass-test.err"; then
-	ok "compass alarms on new WAN errors only, never on cumulative history"
+	ok "compass tracks per-direction WAN error deltas and labels totals as cumulative"
 else
-	bad "compass alarms on new WAN errors only, never on cumulative history" \
+	bad "compass tracks per-direction WAN error deltas and labels totals as cumulative" \
 		"$(head -3 "$WORK/compass-test.err")"
 fi
 
