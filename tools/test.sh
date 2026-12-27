@@ -104,7 +104,7 @@ for blk in conffiles postinst prerm postrm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.1' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.2' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -1223,7 +1223,8 @@ else
 	         www/luci-static/resources/view/airoha_manager/flowsense.js \
 	         www/luci-static/resources/view/airoha_manager/fan_status.js \
 	         www/luci-static/resources/view/airoha_manager/fan_settings.js \
-	         www/luci-static/resources/view/airoha_manager/led_control.js; do
+	         www/luci-static/resources/view/airoha_manager/led_control.js \
+	         www/luci-static/resources/airoha_manager/ui.js; do
 		chk "packaged $f is 644" "644" "$(stat -c '%a' "$EXT/$f" 2>/dev/null)"
 	done
 

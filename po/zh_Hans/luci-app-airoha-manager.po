@@ -137,6 +137,9 @@ msgstr "CPU 温度"
 msgid "CRIT"
 msgstr "严重"
 
+msgid "Cancel"
+msgstr "取消"
+
 msgid "Click to change ping target"
 msgstr "点击更改 Ping 目标"
 

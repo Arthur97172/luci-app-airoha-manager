@@ -3,6 +3,7 @@
 'require poll';
 'require rpc';
 'require view';
+'require airoha_manager.ui as amui';
 
 var callFanStatus = rpc.declare({
 	object: 'luci.airoha_manager',
@@ -47,36 +48,26 @@ var themeCSS = '\
 .fan-temp-track{height:18px!important;min-height:18px;border-radius:999px;overflow:hidden;background:var(--fan-track)}\
 .fan-temp-fill{height:100%;border-radius:inherit;background:var(--fan-temp-accent);transition:width .3s,background .3s}\
 @media(max-width:1050px){.fan-summary-grid{grid-template-columns:repeat(2,minmax(160px,1fr))}.fan-chart-grid{grid-template-columns:1fr}}\
-@media(max-width:640px){.fan-summary-grid,.fan-temp-grid{grid-template-columns:1fr}.fan-panel{padding:11px}.fan-summary-card{min-height:74px}.fan-chart-canvas{height:112px}}\
+@media(max-width:640px){.fan-summary-grid,.fan-temp-grid{grid-template-columns:1fr}.fan-dashboard .fan-summary-grid{display:none}.fan-panel{padding:11px}.fan-summary-card{min-height:74px}.fan-chart-canvas{height:112px}}\
 ';
 
-var _statusDarkMode = null;
-
-function isStatusDarkMode() {
-	var els = [document.body, document.querySelector('.main-content'), document.querySelector('#maincontent'), document.querySelector('.cbi-map')];
-	for (var i = 0; i < els.length; i++) {
-		if (!els[i]) continue;
-		var rgb = window.getComputedStyle(els[i]).backgroundColor.match(/\d+/g);
-		if (!rgb || rgb.length < 3) continue;
-		var luminance = (parseInt(rgb[0]) * 299 + parseInt(rgb[1]) * 587 + parseInt(rgb[2]) * 114) / 1000;
-		return luminance < 128;
-	}
-	return document.querySelectorAll('link[href*="dark"],link[href*="glass"]').length > 0;
-}
+var _chartThemeWatch = false;
 
 function injectStatusCSS() {
+	amui.install();
+	if (!_chartThemeWatch) {
+		_chartThemeWatch = true;
+		amui.onThemeChange(function() {
+			drawAllCharts();
+		});
+	}
 	var el = document.getElementById('fan-theme-css');
 	if (!el) {
 		el = document.createElement('style');
 		el.id = 'fan-theme-css';
 		document.head.appendChild(el);
 	}
-	var dark = isStatusDarkMode();
-	if (dark === _statusDarkMode) return;
-	_statusDarkMode = dark;
-	el.textContent = themeCSS + (dark
-		? ':root{--fan-card-bg:#1e1e1e;--fan-border:#333;--fan-muted:#a3a3a3;--fan-text:#ececec;--fan-track:#333}'
-		: ':root{--fan-card-bg:#fff;--fan-border:#d0d0d0;--fan-muted:#666;--fan-text:#222;--fan-track:#e7e7e7}');
+	if (el.textContent !== themeCSS) el.textContent = themeCSS;
 }
 
 function tempColor(temp) {
@@ -211,8 +202,9 @@ function drawChart(canvas, hist, key, options) {
 	canvas.width = Math.round(width * dpr);
 	canvas.height = Math.round(height * dpr);
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+	var gridColor = style.getPropertyValue('--fan-grid').trim() || 'rgba(127,127,127,.24)';
 	ctx.clearRect(0, 0, width, height);
-	ctx.strokeStyle = 'rgba(127,127,127,.24)';
+	ctx.strokeStyle = gridColor;
 	ctx.lineWidth = 1;
 	ctx.beginPath();
 	for (var e = 0; e <= HISTORY_WINDOW_MS; e += TIME_GRID_INTERVAL_MS) {
@@ -296,11 +288,29 @@ return view.extend({
 		injectStatusCSS();
 		restoreHistory();
 
+		var statusHeader = amui.statusHeader(_('Fan Control'));
+		function updateStatusHeader(current) {
+			var cards = summaryData(current || {});
+			var boardTemp = (current && current.temp_board) || 0;
+			statusHeader.update(
+				cards[0].value + ' · ' + boardTemp + '°C',
+				[
+					{ label: cards[0].title, value: cards[0].value, sub: cards[0].sub, color: cards[0].color },
+					{ label: _('Board Temperature'), value: boardTemp + '°C', color: tempColor(boardTemp) },
+					{ label: cards[2].title, value: cards[2].value, sub: cards[2].sub, color: cards[2].color },
+					{ label: cards[3].title, value: cards[3].value, sub: cards[3].sub, color: cards[3].color }
+				],
+				tempColor(boardTemp)
+			);
+		}
+		updateStatusHeader(status);
+
 		/* The four summary cards sit inside the Real-time Trends panel, above the
 		 * three charts, so the readings they repeat (fan speed, PWM) and the two
 		 * that have no chart (control mode, curve preset) read as one block
 		 * rather than as a separate strip above the panel. */
-		var dashboard = E('div', { 'class': 'cbi-map fan-dashboard' }, [
+		var dashboard = E('div', { 'class': 'cbi-map fan-dashboard airoha-page' }, [
+			statusHeader.el,
 			E('div', { 'class': 'fan-panel' }, [
 				E('div', { 'class': 'fan-panel-title' }, _('Real-time Trends')),
 				renderSummary(status),
@@ -333,6 +343,7 @@ return view.extend({
 				current = current || {};
 				injectStatusCSS();
 				updateSummary(current);
+				updateStatusHeader(current);
 				updateGauge('temp-cpu', current.temp_cpu || 0);
 				updateGauge('temp-board', current.temp_board || 0);
 				updateGauge('temp-phy1', current.temp_phy1 || 0);

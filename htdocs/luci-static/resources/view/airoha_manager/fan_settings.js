@@ -3,6 +3,7 @@
 'require rpc';
 'require uci';
 'require view';
+'require airoha_manager.ui as amui';
 
 var callGetAllCurves = rpc.declare({
 	object: 'luci.airoha_manager',
@@ -53,32 +54,27 @@ var settingsCSS = '\
 .fan-settings .cbi-value.hidden{display:none!important}\
 ';
 
-var _settingsDarkMode = null;
+var _redrawCanvas = null;
+var _themeWatchInstalled = false;
 
-function isSettingsDarkMode() {
-	var els = [document.body, document.querySelector('.main-content'), document.querySelector('#maincontent'), document.querySelector('.cbi-map')];
-	for (var i = 0; i < els.length; i++) {
-		if (!els[i]) continue;
-		var rgb = window.getComputedStyle(els[i]).backgroundColor.match(/\d+/g);
-		if (!rgb || rgb.length < 3) continue;
-		return (parseInt(rgb[0]) * 299 + parseInt(rgb[1]) * 587 + parseInt(rgb[2]) * 114) / 1000 < 128;
-	}
-	return document.querySelectorAll('link[href*="dark"],link[href*="glass"]').length > 0;
+function watchTheme() {
+	if (_themeWatchInstalled) return;
+	_themeWatchInstalled = true;
+	amui.onThemeChange(function() {
+		if (_redrawCanvas) _redrawCanvas();
+	});
 }
 
 function injectSettingsCSS() {
+	amui.install();
+	watchTheme();
 	var el = document.getElementById('fan-settings-theme-css');
 	if (!el) {
 		el = document.createElement('style');
 		el.id = 'fan-settings-theme-css';
 		document.head.appendChild(el);
 	}
-	var dark = isSettingsDarkMode();
-	if (dark === _settingsDarkMode) return;
-	_settingsDarkMode = dark;
-	el.textContent = settingsCSS + (dark
-		? ':root{--fan-card-bg:#1e1e1e;--fan-canvas-bg:#191919;--fan-input-bg:#252525;--fan-border:#333;--fan-muted:#a3a3a3;--fan-text:#ececec;--fan-shadow:rgba(0,0,0,.24);--fan-grid:rgba(255,255,255,.14);--fan-axis:#b5b5b5}'
-		: ':root{--fan-card-bg:#fff;--fan-canvas-bg:#fbfcfd;--fan-input-bg:#f7f9fb;--fan-border:#d0d0d0;--fan-muted:#666;--fan-text:#222;--fan-shadow:rgba(40,65,90,.08);--fan-grid:rgba(80,90,100,.18);--fan-axis:#555}');
+	if (el.textContent !== settingsCSS) el.textContent = settingsCSS;
 }
 
 function canvasColor(canvas, property, fallback) {
@@ -278,6 +274,7 @@ function readCustomPoints() {
    place without running render() again, so this runs a second time, from
    the handlers at the bottom of this file, against freshly built nodes. */
 function decorateSettings(mapNode, curves) {
+	mapNode.classList.add('airoha-page');
 	mapNode.classList.add('fan-settings');
 	var sections = mapNode.querySelectorAll('.cbi-section');
 	if (sections[0]) sections[0].classList.add('fan-control-section');
@@ -319,6 +316,7 @@ function decorateSettings(mapNode, curves) {
 			}
 		}
 
+		_redrawCanvas = redrawCanvas;
 		redrawCanvas();
 		toggleCustomSection();
 

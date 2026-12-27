@@ -3,6 +3,7 @@
 'require poll';
 'require rpc';
 'require ui';
+'require airoha_manager.ui as amui';
 
 /* ── Drop-delta tracking (all counters are cumulative since interface up) ── */
 var _prevPseDrops    = null;
@@ -56,7 +57,7 @@ var themeCSS = '\
 .mode-status-card .compass-card-value{font-size:18px;line-height:1.25}\
 .mode-status-card .compass-card-sub{line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 @media(max-width:1050px){.compass-wrap{grid-template-columns:repeat(3,minmax(0,1fr))}.mode-status-grid{grid-template-columns:repeat(3,minmax(150px,1fr))}}\
-@media(max-width:640px){.compass-wrap{grid-template-columns:repeat(2,minmax(0,1fr))}.mode-status-grid{grid-template-columns:repeat(2,minmax(140px,1fr))}.mode-status-card:first-child{grid-column:1/-1}}\
+@media(max-width:640px){.compass-wrap{grid-template-columns:repeat(2,minmax(0,1fr))}.mode-status-grid{grid-template-columns:repeat(2,minmax(140px,1fr))}.mode-status-card:first-child{grid-column:1/-1}.flowsense-dashboard .compass-cards{display:none}}\
 .alert-wrap{margin-bottom:8px}\
 .alert-item{display:flex;align-items:flex-start;gap:10px;padding:8px 12px;border-radius:5px;margin-bottom:5px;font-size:13px}\
 .alert-warning{border-left:3px solid #f5a623;background:rgba(245,166,35,0.1)}\
@@ -87,35 +88,11 @@ var themeCSS = '\
 @media(max-width:700px){.ppe-flow-table colgroup,.ppe-flow-table thead{display:none}.ppe-flow-table,.ppe-flow-table tbody{display:block;width:100%}.ppe-flow-table tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 10px;padding:8px 0;border-bottom:1px solid var(--soc-border)}.ppe-flow-table td{display:block;width:auto!important;min-width:0;padding:0;border:0}.ppe-flow-table td:before{content:attr(data-label);display:block;margin-bottom:2px;color:var(--soc-muted);font-size:10px;font-weight:600}.ppe-flow-table td.ppe-flow-wide{grid-column:1/-1}}\
 ';
 
-function isDarkMode() {
-	var els = [document.body, document.querySelector('.main-content'), document.querySelector('#maincontent'), document.querySelector('.cbi-map')];
-	for (var i = 0; i < els.length; i++) {
-		if (!els[i]) continue;
-		var bg = window.getComputedStyle(els[i]).backgroundColor;
-		var m = bg.match(/\d+/g);
-		if (m && m.length >= 3) {
-			var a = m.length >= 4 ? parseFloat(m[3]) : 1;
-			if (a < 0.1) continue;
-			var lum = (parseInt(m[0]) * 299 + parseInt(m[1]) * 587 + parseInt(m[2]) * 114) / 1000;
-			return lum < 128;
-		}
-	}
-	var sheets = document.querySelectorAll('link[href*="dark"], link[href*="glass"]');
-	return sheets.length > 0;
-}
-
-var _lastDarkMode = null;
-
 function injectCSS() {
+	amui.install();
 	var el = document.getElementById('soc-theme-css');
 	if (!el) { el = document.createElement('style'); el.id = 'soc-theme-css'; document.head.appendChild(el); }
-	var dark = isDarkMode();
-	if (dark === _lastDarkMode) return;
-	_lastDarkMode = dark;
-	var vars = dark
-		? ':root{--soc-card-bg:#1e1e1e;--soc-border:#333;--soc-muted:#999;--soc-text:#e0e0e0;--soc-bar-track:#333}'
-		: ':root{--soc-card-bg:#fff;--soc-border:#d0d0d0;--soc-muted:#666;--soc-text:#222;--soc-bar-track:#e0e0e0}';
-	el.textContent = themeCSS + vars;
+	if (el.textContent !== themeCSS) el.textContent = themeCSS;
 }
 
 /* ── Existing Helpers ── */
@@ -734,7 +711,7 @@ function buildLatencySVG(cs, jitter, ppe, ti) {
 	'<circle id="lat-glow" cx="150" cy="150" r="104" fill="none" stroke="'+ring.color+'" stroke-width="6" style="'+ring.style+'"/>' +
 	'<circle cx="150" cy="150" r="102" style="fill:var(--soc-card-bg)" stroke="var(--soc-border)" stroke-width="1"/>' +
 	'<g id="lat-tacho">'+buildLatencyTacho(cs, jitter)+'</g>' +
-	'<circle cx="150" cy="150" r="109" fill="none" stroke="#222222" stroke-width="2.5"/>' +
+	'<circle cx="150" cy="150" r="109" fill="none" stroke="var(--soc-muted)" stroke-width="2.5"/>' +
 	'</svg>';
 }
 
@@ -834,7 +811,7 @@ function buildCpuNpuCompassSVG(cs, ppe, st, ti) {
 	'<circle cx="150" cy="150" r="102" style="fill:var(--soc-card-bg)" stroke="var(--soc-border)" stroke-width="1"/>' +
 	'<g id="cn-tacho">'+buildCpuNpuTacho(cs, ppe, st, ti)+'</g>' +
 	// Solid silver outer ring — sits outside the PPE/PLE glow ring
-	'<circle cx="150" cy="150" r="109" fill="none" stroke="#222222" stroke-width="2.5"/>' +
+	'<circle cx="150" cy="150" r="109" fill="none" stroke="var(--soc-muted)" stroke-width="2.5"/>' +
 	'</svg>';
 }
 
@@ -951,7 +928,7 @@ function buildWifiBandSVG(bandIdx, ws, qType, ppe) {
 	'<circle id="wifi-glow-'+idx+'" cx="150" cy="150" r="104" fill="none" stroke="'+ring.color+'" stroke-width="6" style="'+ring.style+'"/>' +
 	'<circle cx="150" cy="150" r="102" style="fill:var(--soc-card-bg)" stroke="var(--soc-border)" stroke-width="1"/>' +
 	'<g id="wifi-tacho-'+idx+'">'+buildWifiBandTacho(bandIdx, ws, qType, bndCount, unbCount)+'</g>' +
-	'<circle cx="150" cy="150" r="109" fill="none" stroke="#222222" stroke-width="2.5"/>' +
+	'<circle cx="150" cy="150" r="109" fill="none" stroke="var(--soc-muted)" stroke-width="2.5"/>' +
 	'</svg>';
 }
 
@@ -1047,18 +1024,18 @@ function buildEthPortSVG(port, txMbps, rxMbps, ppe) {
 	}
 
 	return '<svg viewBox="0 0 240 90" xmlns="http://www.w3.org/2000/svg" style="width:100%;display:block">' +
-	'<rect x="1" y="1" width="238" height="88" rx="6" fill="none" stroke="#222222" stroke-width="2.5"/>' +
+	'<rect x="1" y="1" width="238" height="88" rx="6" fill="none" stroke="var(--soc-muted)" stroke-width="2.5"/>' +
 	'<rect x="3" y="3" width="234" height="84" rx="5" fill="var(--soc-card-bg)" stroke="var(--soc-border)" stroke-width="1"/>' +
 	'<text x="16" y="16" fill="'+portClr+'" font-size="12" font-weight="700" font-family="monospace">'+label+'</text>' +
 	'<text x="234" y="16" text-anchor="end" fill="'+portClr+'" font-size="10" font-family="monospace">'+spLbl+'</text>' +
-	'<line x1="12" y1="21" x2="229" y2="21" stroke="#333" stroke-width="0.5"/>' +
+	'<line x1="12" y1="21" x2="229" y2="21" stroke="var(--soc-border)" stroke-width="0.5"/>' +
 	'<text x="12" y="35" fill="#00c8ff" font-size="9" font-family="monospace" letter-spacing="0" opacity="'+dimOp+'">TX</text>' +
-	'<rect x="30" y="26" width="'+barW+'" height="13" rx="3" fill="#1e1e1e" opacity="'+dimOp+'"/>' +
+	'<rect x="30" y="26" width="'+barW+'" height="13" rx="3" fill="var(--soc-bar-track)" opacity="'+dimOp+'"/>' +
 	(txPct > 0 ? '<rect x="30" y="26" width="'+txW+'" height="13" rx="3" fill="#00c8ff" opacity="'+dimOp+'"/>' : '') +
 	'<text x="218" y="35" text-anchor="end" fill="var(--soc-text)" font-size="10" font-weight="700" font-family="monospace" opacity="'+dimOp+'">'+txVal+'</text>' +
 	'<text x="234" y="35" text-anchor="end" fill="var(--soc-muted)" font-size="7" font-family="monospace" opacity="'+dimOp+'">Mb</text>' +
 	'<text x="12" y="59" fill="#ff6b35" font-size="9" font-family="monospace" letter-spacing="0" opacity="'+dimOp+'">RX</text>' +
-	'<rect x="30" y="50" width="'+barW+'" height="13" rx="3" fill="#1e1e1e" opacity="'+dimOp+'"/>' +
+	'<rect x="30" y="50" width="'+barW+'" height="13" rx="3" fill="var(--soc-bar-track)" opacity="'+dimOp+'"/>' +
 	(rxPct > 0 ? '<rect x="30" y="50" width="'+rxW+'" height="13" rx="3" fill="#ff6b35" opacity="'+dimOp+'"/>' : '') +
 	'<text x="218" y="59" text-anchor="end" fill="var(--soc-text)" font-size="10" font-weight="700" font-family="monospace" opacity="'+dimOp+'">'+rxVal+'</text>' +
 	'<text x="234" y="59" text-anchor="end" fill="var(--soc-muted)" font-size="7" font-family="monospace" opacity="'+dimOp+'">Mb</text>' +
@@ -1088,10 +1065,11 @@ function wanErrorSub(cs, wan) {
 	return _('RX errors')+' Δ: '+cs.rxErrDelta+'  '+_('TX errors')+' Δ: '+cs.txErrDelta+'  '+_('Cumulative')+': '+total;
 }
 
-function renderCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode) {
+/* Build the four summary cards once per sample. Updating _prevBridgeDrops
+   here keeps the bridge-drop delta in step with the poll that produced it,
+   whichever consumer renders the cards first. */
+function compassCardsData(cs, bypass, jitter, wan, wifi, bridge, mode) {
 	bypass=bypass||{}; jitter=jitter||{}; wan=wan||{}; wifi=wifi||{};
-
-	// North card: NPU Path
 	bridge = bridge || {};
 	var rawBridgeDrops = bridge.tx_dropped || 0;
 	var bridgeDelta = (_prevBridgeDrops !== null && rawBridgeDrops >= _prevBridgeDrops) ? (rawBridgeDrops - _prevBridgeDrops) : 0;
@@ -1102,7 +1080,6 @@ function renderCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode) {
 		? 'CPU: '+cs.cpuPct+'%  |  '+_('Bridge drops Δ')+': '+bridgeDelta
 		: 'CPU: '+cs.cpuPct+'%  |  WAN: '+cs.wanMbps+' Mbps';
 
-	// East card: Integrity
 	var eastVal, eastSub;
 	if (mode === 'router') {
 		eastVal = cs.eastAlarm ? cs.errCount+' '+_('ERROR')+(cs.errCount>1?'S':'') : _('CLEAN');
@@ -1119,120 +1096,71 @@ function renderCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode) {
 			? _('Signal')+': '+cs.wbDelta.map(function(b){ return (bnames[b.band]||('B'+b.band))+': '+b.signal+' dBm'; }).join('  |  ')
 			: _('No connected clients');
 	}
-	var eastColor = cs.eastColor;
 
-	// South card: HW Buffer Health
 	var hb = cs.hwBuf || {};
 	var southVal   = hb.activeDrop ? _('DROPPING') : _('HEALTHY');
 	var southColor = hb.color || '#00cc44';
 	var southSub   = 'PSE Δ: '+hb.pseDelta+' CDM Δ: '+hb.cdmHwfDelta+' | PPE: '+hb.ppePct+'% BND ('+hb.ppeBound+'/'+hb.ppeTotal+')';
 
-	// West card: Latency
-	var latVal   = cs.latMs > 0 ? cs.latMs.toFixed(1)+'ms' : (jitter.available===false ? 'N/A' : '---');
-	var latColor = cs.latColor;
-	var latSub   = _('Jitter')+': '+(jitter.jitter||0).toFixed(1)+'ms  |  '+(jitter.samples||0)+' '+_('samples')+'  |  '+_('Ping')+': '+(jitter.target||'223.5.5.5')+' ✏';
+	var latTarget = jitter.target || '223.5.5.5';
+	var latVal = cs.latMs > 0 ? cs.latMs.toFixed(1)+'ms' : (jitter.available===false ? 'N/A' : '---');
+	var latSub = _('Jitter')+': '+(jitter.jitter||0).toFixed(1)+'ms  |  '+(jitter.samples||0)+' '+_('samples')+'  |  '+_('Ping')+': '+latTarget+' ✏';
 
-	function card(title, val, color, sub) {
-		return E('div', { 'class': 'compass-card', 'style': '--compass-card-accent:'+color }, [
-			E('div', { 'class': 'compass-card-title' }, title),
-			E('div', { 'class': 'compass-card-value', 'style': 'color:'+color }, val),
-			E('div', { 'class': 'compass-card-sub' }, sub)
-		]);
-	}
-
-	return E('div', { 'class': 'compass-cards', 'id': 'compass-cards' }, [
-		card(_('NPU Path'),    northVal, northColor, northSub),
-		card(_('Integrity'),   eastVal,  eastColor,  eastSub),
-		card(_('Latency'),     latVal,   latColor,   latSub),
-		card(_('HW Buffer'),   southVal, southColor, southSub)
-	]);
+	return [
+		{ key: 'npu', title: _('NPU Path'), value: northVal, color: northColor, sub: northSub },
+		{ key: 'integrity', title: _('Integrity'), value: eastVal, color: cs.eastColor, sub: eastSub },
+		{ key: 'latency', title: _('Latency'), value: latVal, color: cs.latColor, sub: latSub, pingTarget: latTarget },
+		{ key: 'hwbuf', title: _('HW Buffer'), value: southVal, color: southColor, sub: southSub }
+	];
 }
 
-function updateCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode) {
+function renderCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode, precomputed) {
+	var items = precomputed || compassCardsData(cs, bypass, jitter, wan, wifi, bridge, mode);
+	return E('div', { 'class': 'compass-cards', 'id': 'compass-cards' }, items.map(function(item) {
+		return E('div', { 'class': 'compass-card', 'style': '--compass-card-accent:'+item.color }, [
+			E('div', { 'class': 'compass-card-title' }, item.title),
+			E('div', { 'class': 'compass-card-value', 'style': 'color:'+item.color }, item.value),
+			E('div', { 'class': 'compass-card-sub' }, item.sub)
+		]);
+	}));
+}
+
+function openPingTargetDialog(latTarget) {
+	amui.prompt(_('Ping target IP:'), latTarget, { placeholder: '223.5.5.5' }).then(function(newTarget) {
+		if (!newTarget || newTarget === latTarget) return;
+		return callSetPingTarget(newTarget).then(function(res) {
+			if (res && res.success) return amui.alert(_('Ping target changed to: ') + res.target);
+			return amui.alert(_('Failed to set ping target'));
+		}).catch(function(err) {
+			return amui.alert(_('Error: ') + err);
+		});
+	});
+}
+
+function updateCompassCards(items) {
 	var cards = document.getElementById('compass-cards');
 	if (!cards) return;
 	var divs = cards.querySelectorAll('.compass-card');
 	if (divs.length < 4) return;
-
-	bypass=bypass||{}; jitter=jitter||{}; wan=wan||{}; wifi=wifi||{}; bridge=bridge||{};
-
-	function setCard(div, val, color, sub) {
+	items = items || [];
+	divs.forEach(function(div, idx) {
+		var item = items[idx];
+		if (!item) return;
 		var v = div.querySelector('.compass-card-value');
 		var s = div.querySelector('.compass-card-sub');
-		div.style.setProperty('--compass-card-accent', color);
-		if (v) { v.textContent=val; v.style.color=color; }
-		if (s) s.textContent=sub;
-	}
-
-	var rawBridgeDrops2 = bridge.tx_dropped || 0;
-	var bridgeDelta2 = (_prevBridgeDrops !== null && rawBridgeDrops2 >= _prevBridgeDrops) ? (rawBridgeDrops2 - _prevBridgeDrops) : 0;
-	_prevBridgeDrops = rawBridgeDrops2;
-
-	setCard(divs[0], cs.npuActive?_('ACTIVE'):(cs.hwEnabled?_('IDLE'):_('CPU PATH')),
-		cs.npuActive?'#00c8ff':(cs.hwEnabled?'#888':'#ff6b35'),
-		mode==='ap'
-			?'CPU: '+cs.cpuPct+'%  |  '+_('Bridge drops Δ')+': '+bridgeDelta2
-			:'CPU: '+cs.cpuPct+'%  |  WAN: '+cs.wanMbps+' Mbps');
-
-	if (mode === 'router') {
-		setCard(divs[1], cs.eastAlarm?cs.errCount+' '+_('ERROR')+(cs.errCount>1?'S':''):_('CLEAN'),
-			cs.eastColor,
-			wanErrorSub(cs, wan));
-	} else {
-		var ws2 = cs.worstSignal;
-		var bnames2 = ['2.4G','5G','6G'];
-		setCard(divs[1],
-			cs.wbDelta.length === 0 ? _('NO CLIENTS')
-			: ws2 === 0             ? _('NO DATA')
-			: ws2 < -82             ? _('POOR')
-			: ws2 < -75             ? _('WEAK')
-			:                         _('CLEAN'),
-			cs.eastColor,
-			cs.wbDelta.length > 0
-				? _('Signal')+': '+cs.wbDelta.map(function(b){ return (bnames2[b.band]||('B'+b.band))+': '+b.signal+' dBm'; }).join('  |  ')
-				: _('No connected clients'));
-	}
-
-	var latVal = cs.latMs > 0 ? cs.latMs.toFixed(1)+'ms' : (jitter.available===false?'N/A':'---');
-	var latTarget = jitter.target||'223.5.5.5';
-	setCard(divs[2], latVal, cs.latColor,
-		_('Jitter')+': '+(jitter.jitter||0).toFixed(1)+'ms  |  '+(jitter.samples||0)+' '+_('samples')+'  |  '+_('Ping')+': '+latTarget+' ✏');
+		var t = div.querySelector('.compass-card-title');
+		div.style.setProperty('--compass-card-accent', item.color);
+		if (v) { v.textContent = item.value; v.style.color = item.color; }
+		if (s) s.textContent = item.sub;
+		if (t) t.textContent = item.title;
+	});
+	var latItem = items[2];
 	var latSub = divs[2] && divs[2].querySelector('.compass-card-sub');
-	if (latSub) {
+	if (latSub && latItem && latItem.pingTarget) {
 		latSub.style.cursor = 'pointer';
 		latSub.title = _('Click to change ping target');
-		latSub.onclick = function() {
-			var newTarget = window.prompt(_('Ping target IP:'), latTarget);
-			if (newTarget && newTarget !== latTarget) {
-				callSetPingTarget(newTarget).then(function(res) {
-					if (res && res.success) {
-						window.alert(_('Ping target changed to: ') + res.target);
-					} else {
-						window.alert(_('Failed to set ping target'));
-					}
-				}).catch(function(err) {
-					window.alert(_('Error: ') + err);
-				});
-			}
-		};
+		latSub.onclick = function() { openPingTargetDialog(latItem.pingTarget); };
 	}
-
-	var hb = cs.hwBuf || {};
-	setCard(divs[3],
-		hb.activeDrop?_('DROPPING'):_('HEALTHY'),
-		hb.color||'#00cc44',
-		'PSE Δ: '+hb.pseDelta+' CDM Δ: '+hb.cdmHwfDelta+' | PPE: '+hb.ppePct+'% BND ('+hb.ppeBound+'/'+hb.ppeTotal+')');
-
-	// Update card titles (translations may not be ready during initial render)
-	var titleEl;
-	titleEl = divs[0].querySelector('.compass-card-title');
-	if (titleEl) titleEl.textContent = _('NPU Path');
-	titleEl = divs[1].querySelector('.compass-card-title');
-	if (titleEl) titleEl.textContent = _('Integrity');
-	titleEl = divs[2].querySelector('.compass-card-title');
-	if (titleEl) titleEl.textContent = _('Latency');
-	titleEl = divs[3].querySelector('.compass-card-title');
-	if (titleEl) titleEl.textContent = _('HW Buffer');
 }
 
 /* ── Mode And Acceleration Status Cards ── */
@@ -1353,6 +1281,27 @@ return view.extend({
 
 		var hwBuf = hwBufferState(fe, ppe, mode);
 		var cs = compassState(bypass, hwBuf, jitter, wan, wifi, bridge, mode);
+		var latestJitter = jitter;
+		var statusHeader = amui.statusHeader(_('FlowSense'));
+		function updateStatusHeader(items) {
+			var latItem = items[2];
+			statusHeader.update(
+				latItem.value + ' · ' + items[1].value,
+				items.map(function(item) {
+					var entry = { label: item.title, value: item.value, sub: item.sub, color: item.color };
+					if (item.pingTarget) {
+						entry.title = _('Click to change ping target');
+						entry.onClick = function() {
+							openPingTargetDialog(latestJitter.target || '223.5.5.5');
+						};
+					}
+					return entry;
+				}),
+				latItem.color
+			);
+		}
+		var initialCards = compassCardsData(cs, bypass, jitter, wan, wifi, bridge, mode);
+		updateStatusHeader(initialCards);
 
 		// WAN latency dial (latency fill updated in place via innerHTML on poll)
 		var latencySvgWrap = E('div', { 'class': 'compass-svg-wrap compass-gauge-wrap', 'id': 'latency-svg-wrap' });
@@ -1361,7 +1310,8 @@ return view.extend({
 		var cnWrap = E('div', { 'id': 'cpu-npu-svg-wrap', 'class': 'compass-gauge-wrap' });
 		cnWrap.innerHTML = buildCpuNpuCompassSVG(cs, ppe, st, ti);
 
-		var view = E('div',{'class':'cbi-map flowsense-dashboard'},[
+		var view = E('div',{'class':'cbi-map flowsense-dashboard airoha-page'},[
+			statusHeader.el,
 
 			// Conflict alerts
 			renderConflictAlerts(alertData),
@@ -1373,7 +1323,7 @@ return view.extend({
 					cnWrap,
 					latencySvgWrap
 				].concat(buildWifiTachoElements(wifi, ti, st, ppe))),
-				renderCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode),
+				renderCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode, initialCards),
 				// Ethernet port gauges row
 				buildEthGaugeRow((eth && Array.isArray(eth.ports)) ? eth.ports : [], ppe),
 				renderModeStatusCards(dm, apo, flo, vo, ppo),
@@ -1406,8 +1356,11 @@ return view.extend({
 				// WAN latency dial update
 				var hwBuf = hwBufferState(fe, ppe, mode);
 				var cs = compassState(bypass, hwBuf, jitter, wan, wifi, bridge, mode);
+				var cardItems = compassCardsData(cs, bypass, jitter, wan, wifi, bridge, mode);
+				latestJitter = jitter;
 				updateLatencySVG(cs, jitter, ppe, ti);
-				updateCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode);
+				updateCompassCards(cardItems);
+				updateStatusHeader(cardItems);
 
 				// CPU/NPU Load compass update
 				updateCpuNpuCompassSVG(cs, ppe, st, ti);

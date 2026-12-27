@@ -4,6 +4,7 @@
 'require uci';
 'require rpc';
 'require ui';
+'require airoha_manager.ui as amui';
 
 /*
  * Restart the ledcontrol init script through ubus so that the LED state changes
@@ -42,32 +43,15 @@ var ledCSS = '\
 @media(max-width:640px){.led-control{padding-bottom:12px}.led-control .cbi-section{padding:13px;margin:11px 0!important}.led-control .cbi-value{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:11px 0}.led-control .cbi-value-title{grid-column:1;grid-row:1;margin-bottom:0}.led-control .cbi-value-field>.cbi-checkbox{grid-column:2;grid-row:1;justify-content:flex-end}.led-control .cbi-value-field>.cbi-value-description{grid-column:1/-1;grid-row:2}}\
 ';
 
-var _ledDarkMode = null;
-
-function isLEDDarkMode() {
-	var els = [document.body, document.querySelector('.main-content'), document.querySelector('#maincontent'), document.querySelector('.cbi-map')];
-	for (var i = 0; i < els.length; i++) {
-		if (!els[i]) continue;
-		var rgb = window.getComputedStyle(els[i]).backgroundColor.match(/\d+/g);
-		if (!rgb || rgb.length < 3) continue;
-		return (parseInt(rgb[0]) * 299 + parseInt(rgb[1]) * 587 + parseInt(rgb[2]) * 114) / 1000 < 128;
-	}
-	return document.querySelectorAll('link[href*="dark"],link[href*="glass"]').length > 0;
-}
-
 function injectLEDCSS() {
+	amui.install();
 	var el = document.getElementById('led-control-theme-css');
 	if (!el) {
 		el = document.createElement('style');
 		el.id = 'led-control-theme-css';
 		document.head.appendChild(el);
 	}
-	var dark = isLEDDarkMode();
-	if (dark === _ledDarkMode) return;
-	_ledDarkMode = dark;
-	el.textContent = ledCSS + (dark
-		? ':root{--fan-card-bg:#1e1e1e;--fan-input-bg:#252525;--fan-border:#333;--fan-muted:#a3a3a3;--fan-text:#ececec;--fan-shadow:rgba(0,0,0,.24)}'
-		: ':root{--fan-card-bg:#fff;--fan-input-bg:#f7f9fb;--fan-border:#d0d0d0;--fan-muted:#666;--fan-text:#222;--fan-shadow:rgba(40,65,90,.08)}');
+	if (el.textContent !== ledCSS) el.textContent = ledCSS;
 }
 
 return view.extend({
@@ -96,6 +80,7 @@ return view.extend({
 		o.rmempty = false;
 
 		return m.render().then(function(mapNode) {
+			mapNode.classList.add('airoha-page');
 			mapNode.classList.add('led-control');
 			injectLEDCSS();
 			return mapNode;

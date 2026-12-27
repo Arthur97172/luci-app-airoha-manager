@@ -136,6 +136,9 @@ msgstr ""
 msgid "CRIT"
 msgstr ""
 
+msgid "Cancel"
+msgstr ""
+
 msgid "Click to change ping target"
 msgstr ""
 

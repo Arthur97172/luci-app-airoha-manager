@@ -3,6 +3,7 @@
 'require poll';
 'require rpc';
 'require ui';
+'require airoha_manager.ui as amui';
 
 var callNpuStatus = rpc.declare({ object: 'luci.airoha_manager', method: 'getStatus' });
 var callTokenInfo = rpc.declare({ object: 'luci.airoha_manager', method: 'getTokenInfo' });
@@ -63,6 +64,7 @@ var themeCSS = '\
 .cpu-freq-fixed{font-family:var(--airoha-font-mono);font-variant-numeric:tabular-nums;font-weight:700;font-size:18px;line-height:1.3;color:var(--soc-text)}\
 .npu-frame-wrap{margin-top:8px;border:1px solid var(--soc-border);border-radius:8px;padding:10px;background:var(--soc-card-bg)}\
 .fe-cdm-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:10px}\
+.npu-fe-subgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}\
 .fe-wifi-band-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}\
 .fe-cdm-grid>*,.fe-wifi-band-grid>*{min-width:0}\
 .npu-frame-name{font-size:13px;line-height:1.35;font-weight:600}\
@@ -81,8 +83,8 @@ var themeCSS = '\
 .offload-controls{display:flex;align-items:center;justify-content:flex-end;gap:10px;min-width:128px}\
 .npu-toggle{position:relative;display:inline-flex;width:52px;height:30px;flex:0 0 auto;cursor:pointer}\
 .npu-toggle-input{position:absolute;width:1px;height:1px;opacity:0;margin:0}\
-.npu-toggle-track{position:absolute;inset:0;border:1px solid #cbd5e1;border-radius:999px;background:#d7dce2;transition:background .25s,border-color .25s,box-shadow .25s}\
-.npu-toggle-track:before{content:"";position:absolute;width:24px;height:24px;left:2px;top:2px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(15,23,42,.24);transition:transform .25s}\
+.npu-toggle-track{position:absolute;inset:0;border:1px solid var(--soc-border);border-radius:999px;background:var(--soc-bar-track);transition:background .25s,border-color .25s,box-shadow .25s}\
+.npu-toggle-track:before{content:"";position:absolute;width:24px;height:24px;left:2px;top:2px;border-radius:50%;background:var(--soc-knob);box-shadow:0 1px 3px rgba(15,23,42,.24);transition:transform .25s}\
 .npu-toggle-input:checked+.npu-toggle-track{background:#22c55e;border-color:#16a34a}\
 .npu-toggle-input:checked+.npu-toggle-track:before{transform:translateX(22px)}\
 .npu-toggle-input:focus-visible+.npu-toggle-track{box-shadow:0 0 0 3px rgba(0,200,255,.25)}\
@@ -92,42 +94,14 @@ var themeCSS = '\
 .offload-off{color:#6b7280}\
 .offload-blocked{color:#f59e0b}\
 @media(max-width:1050px){.npu-summary-grid{grid-template-columns:repeat(2,minmax(180px,1fr))}.offload-row{grid-template-columns:repeat(2,minmax(180px,1fr))}.cpu-panel-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}\
-@media(max-width:640px){.npu-summary-grid,.offload-row,.fe-cdm-grid,.fe-wifi-band-grid,.cpu-panel-grid{grid-template-columns:1fr}.npu-section{padding:11px}.cpu-panel-card{padding:10px 12px}.cpu-freq-scale{gap:6px}.cpu-freq-edge{min-width:44px;font-size:10px}.offload-item{min-height:62px;padding:12px 14px}.offload-controls{min-width:132px}}\
+@media(max-width:640px){.npu-summary-grid,.offload-row,.fe-cdm-grid,.fe-wifi-band-grid,.cpu-panel-grid,.npu-fe-subgrid{grid-template-columns:1fr}.npu-dashboard .npu-summary-grid{display:none}.npu-section{padding:11px}.cpu-panel-card{padding:10px 12px}.cpu-freq-scale{gap:6px}.cpu-freq-edge{min-width:44px;font-size:10px}.offload-item{min-height:62px;padding:12px 14px}.offload-controls{min-width:132px}}\
 ';
 
-function isDarkMode() {
-	// Sample multiple elements to get a reliable reading
-	var els = [document.body, document.querySelector('.main-content'), document.querySelector('#maincontent'), document.querySelector('.cbi-map')];
-	for (var i = 0; i < els.length; i++) {
-		if (!els[i]) continue;
-		var bg = window.getComputedStyle(els[i]).backgroundColor;
-		var m = bg.match(/\d+/g);
-		if (m && m.length >= 3) {
-			var a = m.length >= 4 ? parseFloat(m[3]) : 1;
-			if (a < 0.1) continue; // transparent, skip
-			var lum = (parseInt(m[0]) * 299 + parseInt(m[1]) * 587 + parseInt(m[2]) * 114) / 1000;
-			return lum < 128;
-		}
-	}
-	// Fallback: check if any known dark theme stylesheet is loaded
-	var sheets = document.querySelectorAll('link[href*="dark"], link[href*="glass"]');
-	return sheets.length > 0;
-}
-
-var _lastDarkMode = null;
-
 function injectCSS() {
+	amui.install();
 	var el = document.getElementById('soc-theme-css');
 	if (!el) { el = document.createElement('style'); el.id = 'soc-theme-css'; document.head.appendChild(el); }
-
-	var dark = isDarkMode();
-	if (dark === _lastDarkMode) return;
-	_lastDarkMode = dark;
-
-	var vars = dark
-		? ':root{--soc-card-bg:#1e1e1e;--soc-border:#333;--soc-muted:#999;--soc-text:#e0e0e0;--soc-bar-track:#333}'
-		: ':root{--soc-card-bg:#fff;--soc-border:#d0d0d0;--soc-muted:#666;--soc-text:#222;--soc-bar-track:#e0e0e0}';
-	el.textContent = themeCSS + vars;
+	if (el.textContent !== themeCSS) el.textContent = themeCSS;
 }
 
 /* ── Helpers ── */
@@ -425,7 +399,7 @@ function renderFeDiagram(fe, ti, st) {
 			cdm4WiFi
 		]),
 		// Row 3: PPE + NPU
-		E('div', { 'style': 'display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px' }, [
+		E('div', { 'class': 'npu-fe-subgrid' }, [
 			ppeCard,
 			npuCard
 		]),
@@ -598,8 +572,22 @@ return view.extend({
 		var dm = data[7]||{};
 		var bridgeBlocked = isBridgeOffloadBlocked(dm);
 		var memR = Array.isArray(st.memory_regions) ? st.memory_regions : [];
+		var statusHeader = amui.statusHeader(_('NPU Status'));
+		function updateStatusHeader(current) {
+			var cards = npuSummaryData(current || {});
+			var clock = cards[1].value !== 'N/A' ? ' · ' + cards[1].value : '';
+			statusHeader.update(
+				cards[0].value + clock,
+				cards.map(function(card) {
+					return { label: card.title, value: card.value, sub: card.sub, color: card.color };
+				}),
+				cards[0].color
+			);
+		}
+		updateStatusHeader(st);
 
-		var view = E('div',{'class':'cbi-map npu-dashboard'},[
+		var view = E('div',{'class':'cbi-map npu-dashboard airoha-page'},[
+			statusHeader.el,
 
 			// Basic information
 			E('div',{'class':'cbi-section npu-section'},[
@@ -689,6 +677,7 @@ return view.extend({
 				var dm=d[7]||{};
 				var bridgeBlocked = isBridgeOffloadBlocked(dm);
 				updateNpuSummary(st);
+				updateStatusHeader(st);
 
 				// CPU info — always re-render (just text spans, no user interaction)
 				var ci = document.getElementById('cpu-info-content');
