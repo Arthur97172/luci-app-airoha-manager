@@ -104,7 +104,7 @@ for blk in conffiles postinst prerm postrm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.8' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.0.9' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -912,6 +912,110 @@ if node "$WORK/compass-test.js" "$VIEWS/flowsense.js" >/dev/null 2>"$WORK/compas
 else
 	bad "compass tracks per-direction WAN error deltas and labels totals as cumulative" \
 		"$(head -3 "$WORK/compass-test.err")"
+fi
+
+head_ "Views: FlowSense dials"
+cat > "$WORK/gauge-test.js" <<'NODE'
+'use strict';
+var fs = require('fs');
+if (!String.prototype.format) {
+	String.prototype.format = function() {
+		var a = arguments, i = 0;
+		return this.replace(/%[sd]/g, function() { var v = a[i++]; return v == null ? '' : v; });
+	};
+}
+var src = fs.readFileSync(process.argv[2], 'utf8');
+src = src.replace('return view.extend({', 'var __def = view.extend({');
+src += '\nreturn { compassState: compassState, buildCpuNpuCompassSVG: buildCpuNpuCompassSVG, buildLatencySVG: buildLatencySVG, buildWifiBandSVG: buildWifiBandSVG };\n';
+var fn = new Function('view', 'poll', 'rpc', 'ui', 'E', 'L', 'dom', '_', src);
+var mod = fn(
+	{ extend: function(x) { return x; } },
+	{ add: function() {} },
+	{ declare: function() { return function() { return Promise.resolve({}); }; } },
+	{}, function() {}, function(f) { return f; }, {},
+	function(s) { return s; }
+);
+function fail(msg) { console.error(msg); process.exit(1); }
+function has(text, needle, label) { if (text.indexOf(needle) < 0) fail(label + ': missing ' + needle); }
+
+var st = { cpu_hw_freq: 1200000, cpu_min_freq: 500000, cpu_max_freq: 1400000, pll_freq_mhz: 1200, cpu_governor: 'schedutil' };
+var ppe = { bnd: { total: 42, band_bnd: [8, 18, 16] }, unb: { total: 4, band_unb: [1, 2, 1] } };
+var ti = { ple_free: 1250000 };
+var jitter = { last_ping: 12.4, jitter: 0.8, samples: 60, target: '223.5.5.5', available: true };
+var cs = mod.compassState({ npu_active: true, hw_offload_enabled: true, cpu_pct: 37, wan_mbps: 842 }, {}, jitter, {}, {}, {}, 'router');
+
+// CPU/NPU: one clockwise load dial, threshold zones, no dual-ring labels
+var cpu = mod.buildCpuNpuCompassSVG(cs, ppe, st, ti);
+has(cpu, 'CPU Load', 'CPU dial title');
+has(cpu, '<tspan font-size="27">37</tspan>', 'CPU load value');
+has(cpu, 'A 80 80 0 1 1', 'CPU 270-degree clockwise arc');
+has(cpu, '1200 MHz', 'CPU frequency');
+has(cpu, 'HW ACCELERATED', 'CPU NPU status');
+has(cpu, 'Offload 91%', 'CPU offload');
+has(cpu, 'PLE 1.3M', 'CPU PLE');
+if (cpu.split('<line').length - 1 !== 21) fail('CPU dial should have 21 scale ticks');
+if (cpu.indexOf('◄') >= 0 || cpu.indexOf('FREQ') >= 0 || cpu.indexOf('f-cn-cpu') >= 0)
+	fail('CPU dial still contains old dual-ring/filter markup');
+if (cpu.indexOf('#00cc44') < 0 || cpu.indexOf('#f5a623') < 0 || cpu.indexOf('#d0021b') < 0)
+	fail('CPU dial is missing threshold zone colors');
+
+// WAN latency replaces the quadrant compass
+var lat = mod.buildLatencySVG(cs, jitter, ppe, ti);
+has(lat, 'WAN Latency', 'latency dial title');
+has(lat, '<tspan font-size="26">12.4</tspan>', 'latency value');
+has(lat, '>Good<', 'latency status');
+has(lat, '223.5.5.5', 'latency target');
+['>0<', '>60<', '>120<'].forEach(function(s) { has(lat, s, 'latency scale label ' + s); });
+['NPU PATH', 'HW BUFFER', 'INTEGRITY', 'cp-tacho', 'cp-arc-npu', 'cp-needle'].forEach(function(s) {
+	if (lat.indexOf(s) >= 0) fail('latency dial still duplicates compass content: ' + s);
+});
+has(lat, 'A 80 80 0 1 1', 'latency 270-degree clockwise arc');
+var csSlow = mod.compassState({}, {}, { last_ping: 110, jitter: 4, samples: 60, target: '1.1.1.1', available: true }, {}, {}, {}, 'router');
+var latSlow = mod.buildLatencySVG(csSlow, { last_ping: 110, jitter: 4, samples: 60, target: '1.1.1.1', available: true }, ppe, ti);
+has(latSlow, '>Poor<', 'slow latency status');
+has(latSlow, '#d0021b', 'slow latency threshold color');
+var latNA = mod.buildLatencySVG({ latMs: 0, latColor: '#888' }, { available: false, jitter: 0, samples: 0, target: '223.5.5.5' }, ppe, ti);
+has(latNA, '>N/A<', 'unavailable latency');
+var latEsc = mod.buildLatencySVG(cs, { last_ping: 12.4, jitter: 0.8, samples: 60, target: '<1.2.3.4>', available: true }, ppe, ti);
+has(latEsc, '&lt;1.2.3.4&gt;', 'latency target escaping');
+
+// Wi-Fi: clockwise effective-throughput dial + horizontal retry bar
+var ws0 = { band: 0, stations: 3, avg_exp_throughput: 120, retry_pct: 8.4, avg_signal: -58 };
+var w0 = mod.buildWifiBandSVG(0, ws0, 'npu', ppe);
+has(w0, '>2G<', 'WiFi band title');
+has(w0, 'Mbps', 'WiFi unit');
+has(w0, 'Effective rate', 'WiFi effective rate label');
+has(w0, 'MAX 688', 'WiFi max scale');
+has(w0, 'Retry rate: 8.4%', 'WiFi retry label');
+has(w0, 'fill="var(--soc-bar-track)"', 'WiFi retry bar track');
+has(w0, 'width="7.7"', 'WiFi retry bar fill width');
+has(w0, '#4caf50', 'WiFi normal retry color');
+has(w0, '3 clients', 'WiFi client count');
+has(w0, '-58 dBm', 'WiFi signal');
+has(w0, 'BND 8', 'WiFi BND flows');
+has(w0, 'UNB 1', 'WiFi UNB flows');
+if (w0.split('<line').length - 1 !== 21) fail('WiFi dial should have 21 scale ticks');
+if (w0.indexOf('◄') >= 0 || w0.indexOf('f-wifi-rty') >= 0 || w0.indexOf('f-wifi-tx') >= 0)
+	fail('WiFi dial still contains old dual-ring/filter markup');
+if (w0.indexOf('<rect x="104" y="167" width="92" height="7"') < 0)
+	fail('WiFi retry bar is not a horizontal bar');
+var wAmber = mod.buildWifiBandSVG(1, { band: 1, stations: 2, avg_exp_throughput: 500, retry_pct: 28.7, avg_signal: -63 }, 'npu', ppe);
+has(wAmber, '#ff9800', 'WiFi amber retry color');
+var wRed = mod.buildWifiBandSVG(1, { band: 1, stations: 2, avg_exp_throughput: 500, retry_pct: 60, avg_signal: -63 }, 'npu', ppe);
+has(wRed, '#f44336', 'WiFi red retry color');
+var wEmpty = mod.buildWifiBandSVG(2, { band: 2, stations: 0 }, 'npu', ppe);
+has(wEmpty, '>6G<', 'empty WiFi band title');
+has(wEmpty, 'NO CLIENTS', 'empty WiFi band placeholder');
+has(wEmpty, 'MAX 11529 Mbps', 'empty WiFi band capacity');
+if (wEmpty.indexOf('Retry rate') >= 0 || wEmpty.indexOf('<line') >= 0 || wEmpty.indexOf('<path') >= 0)
+	fail('empty WiFi band still renders a full dial: ' + wEmpty);
+console.log('ok');
+NODE
+if node "$WORK/gauge-test.js" "$VIEWS/flowsense.js" >/dev/null 2>"$WORK/gauge-test.err"; then
+	ok "FlowSense dials use one clockwise metric each, a latency dial and a retry bar"
+else
+	bad "FlowSense dials use one clockwise metric each, a latency dial and a retry bar" \
+		"$(head -3 "$WORK/gauge-test.err")"
 fi
 
 # --------------------------------------------------------------------------

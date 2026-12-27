@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-airoha-manager\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-11 06:22:18+0000\n"
-"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"POT-Creation-Date: 2026-10-11 06:22:18+0000"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
@@ -91,9 +91,6 @@ msgstr ""
 msgid "BND — Hardware Offloaded"
 msgstr ""
 
-msgid "BOUND"
-msgstr ""
-
 msgid "Balanced"
 msgstr ""
 
@@ -127,6 +124,9 @@ msgstr ""
 msgid "CPU Info"
 msgstr ""
 
+msgid "CPU Load"
+msgstr ""
+
 msgid "CPU PATH"
 msgstr ""
 
@@ -143,9 +143,6 @@ msgid "Click to disable"
 msgstr ""
 
 msgid "Click to enable"
-msgstr ""
-
-msgid "Conservative"
 msgstr ""
 
 msgid "Control Mode"
@@ -217,6 +214,9 @@ msgstr ""
 msgid "ERROR"
 msgstr ""
 
+msgid "Effective rate"
+msgstr ""
+
 msgid "Enable Network Port LEDs"
 msgstr ""
 
@@ -230,12 +230,6 @@ msgid "Error:"
 msgstr ""
 
 msgid "Ethernet"
-msgstr ""
-
-msgid "FAIR"
-msgstr ""
-
-msgid "FREQ"
 msgstr ""
 
 msgid "Failed to apply the LED settings: %s"
@@ -271,9 +265,6 @@ msgstr ""
 msgid "Frame Engine"
 msgstr ""
 
-msgid "GOOD"
-msgstr ""
-
 msgid "Ghost Shaper Active"
 msgstr ""
 
@@ -290,9 +281,6 @@ msgid "HEALTHY"
 msgstr ""
 
 msgid "HW ACCELERATED"
-msgstr ""
-
-msgid "HW BUFFER"
 msgstr ""
 
 msgid "HW Buffer"
@@ -319,9 +307,6 @@ msgstr ""
 msgid "IDLE"
 msgstr ""
 
-msgid "INTEGRITY"
-msgstr ""
-
 msgid "Idle"
 msgstr ""
 
@@ -343,13 +328,7 @@ msgstr ""
 msgid "LAN2 (USXGMII 10G)"
 msgstr ""
 
-msgid "LATENCY"
-msgstr ""
-
 msgid "LED Control"
-msgstr ""
-
-msgid "LOAD"
 msgstr ""
 
 msgid "Latency"
@@ -406,9 +385,6 @@ msgstr ""
 msgid "NPU IDLE"
 msgstr ""
 
-msgid "NPU PATH"
-msgstr ""
-
 msgid "NPU Path"
 msgstr ""
 
@@ -442,16 +418,13 @@ msgstr ""
 msgid "OFF"
 msgstr ""
 
-msgid "OFFLOAD %"
-msgstr ""
-
 msgid "OK"
 msgstr ""
 
-msgid "Offload Statistics"
+msgid "Offload"
 msgstr ""
 
-msgid "On Demand"
+msgid "Offload Statistics"
 msgstr ""
 
 msgid "Operating Mode"
@@ -529,9 +502,6 @@ msgstr ""
 msgid "Poor"
 msgstr ""
 
-msgid "Power Save"
-msgstr ""
-
 msgid "Preview"
 msgstr ""
 
@@ -539,9 +509,6 @@ msgid "Quiet"
 msgstr ""
 
 msgid "Quiet - Lower speeds, higher temps"
-msgstr ""
-
-msgid "RETRY"
 msgstr ""
 
 msgid "ROUTER MODE"
@@ -565,10 +532,10 @@ msgstr ""
 msgid "Resume"
 msgstr ""
 
-msgid "Router mode uses hardware flow offloading"
+msgid "Retry rate"
 msgstr ""
 
-msgid "Schedutil"
+msgid "Router mode uses hardware flow offloading"
 msgstr ""
 
 msgid "Set a fixed PWM value (0-255). 0 = Off, 255 = Full Speed"
@@ -590,9 +557,6 @@ msgid "Switch PHY"
 msgstr ""
 
 msgid "System"
-msgstr ""
-
-msgid "TX"
 msgstr ""
 
 msgid "TX Drop"
@@ -625,13 +589,7 @@ msgstr ""
 msgid "UNB — Pending / Learning"
 msgstr ""
 
-msgid "UNBOUND"
-msgstr ""
-
 msgid "Updated automatically every 5 seconds"
-msgstr ""
-
-msgid "Userspace"
 msgstr ""
 
 msgid "VLAN Offload"

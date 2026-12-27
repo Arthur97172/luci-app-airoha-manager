@@ -3,7 +3,7 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_NAME:=luci-app-airoha-manager
-PKG_VERSION:=1.0.8
+PKG_VERSION:=1.0.9
 # 版本约定：每次提交将补丁版本号 +1（1.0.4 -> 1.0.5 ... -> 1.0.9 -> 1.1.0），
 # 不使用 -rN 发布后缀。
 #

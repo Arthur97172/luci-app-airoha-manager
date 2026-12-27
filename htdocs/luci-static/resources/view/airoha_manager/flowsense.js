@@ -8,10 +8,6 @@
 var _prevPseDrops    = null;
 var _prevCdmHwfDrops = null;
 var _prevBridgeDrops = null;
-var _prevPpeBnd      = null;  // for tachometer heartbeat
-var _maxUnbSeen      = 8;     // UNB scale denominator — only grows, never shrinks
-var _prevWifiRetry   = {};    // keyed by band_idx: {tx_packets, tx_retries}
-var _maxWifiThroughput = 1000; // legacy; superseded by per-band maxMbps in bandInfo
 var _prevEthBytes    = {};    // iface -> {tx, rx, time}
 var _maxEthMbps      = {};    // iface -> peak Mbps seen; grows, never shrinks
 var _prevWanRxErrors = null;  // cumulative WAN rx errors from the previous sample
@@ -124,25 +120,13 @@ function injectCSS() {
 
 /* ── Existing Helpers ── */
 var bandInfo = [
-	{ name: '2G', accent: '#b45309', rtyCol: '#dc2626', maxMbps: 688   },
-	{ name: '5G', accent: '#1d4ed8', rtyCol: '#7c3aed', maxMbps: 5765  },
-	{ name: '6G', accent: '#15803d', rtyCol: '#c2410c', maxMbps: 11529 }
+	{ name: '2G', accent: '#f59e0b', maxMbps: 688   },
+	{ name: '5G', accent: '#3b82f6', maxMbps: 5765  },
+	{ name: '6G', accent: '#22c55e', maxMbps: 11529 }
 ];
 
 
 function fmtFreq(khz) { return (!khz || khz === 0) ? 'N/A' : (khz / 1000).toFixed(0) + ' MHz'; }
-function governorLabel(governor) {
-	var labels = {
-		conservative: _('Conservative'),
-		ondemand: _('On Demand'),
-		performance: _('Performance'),
-		powersave: _('Power Save'),
-		schedutil: _('Schedutil'),
-		userspace: _('Userspace')
-	};
-	return labels[governor] || _(governor);
-}
-
 function fmtK(n) {
 	if (!n || n === 0) return '0';
 	if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
@@ -357,96 +341,6 @@ function updatePpePanels(ppe) {
 	refreshPanel('ppe-table-unb', 'ppe-count-unb', unb.entries, unb.total, false, 'UNB', '');
 }
 
-/* ── PPE Tachometer (embedded inside compass inner fill) ── */
-function buildTachoInner(ppe, cs, mode) {
-	var bnd    = ppe.bnd || {};
-	var unb    = ppe.unb || {};
-	var bndTot = bnd.total || 0;
-	var unbTot = unb.total || 0;
-	var n4     = bnd.ipv4  || 0;
-	var n6     = bnd.ipv6  || 0;
-
-	// Heartbeat: fires once when new BND flows arrive this poll
-	var pulsing = (_prevPpeBnd !== null && bndTot > _prevPpeBnd);
-	_prevPpeBnd = bndTot;
-
-	var TICKS = 90; // 4° per tick
-	var cx = 150, cy = 150;
-	// BND inner (anti-CW): 1 flow = 1 tick, max 90
-	var bndLit = Math.min(TICKS, bndTot);
-	// UNB outer (CW): sticky power-of-2 scale — grows when new peak is seen, never shrinks
-	// This prevents the ring going backwards when UNB count drops across a scale boundary
-	if (unbTot > _maxUnbSeen) _maxUnbSeen = unbTot;
-	var UNB_SCALE = Math.pow(2, Math.ceil(Math.log2(_maxUnbSeen + 1)));
-	UNB_SCALE = Math.max(UNB_SCALE, 8);
-	var unbLit = Math.min(TICKS, Math.round((unbTot / UNB_SCALE) * TICKS));
-
-	var modeText   = mode === 'ap' ? _('AP MODE') : _('ROUTER MODE');
-	var statusText = cs.npuActive ? _('HW ACCELERATED') : (cs.hwEnabled ? _('NPU IDLE') : _('CPU PATH'));
-	var statusCol  = cs.npuActive ? '#00c8ff' : (cs.hwEnabled ? '#888' : '#ff6b35');
-	var bndColor   = bndTot > 0 ? '#00c8ff' : 'var(--soc-muted)';
-	var unbColor   = unbTot > 0 ? '#ff9800' : 'var(--soc-muted)';
-
-	var p = [];
-
-	// Inner fill + dashed boundary ring (replaces old compass inner circles)
-	p.push('<circle cx="150" cy="150" r="97" style="fill:var(--soc-border)" opacity="0.1"/>');
-	p.push('<circle cx="150" cy="150" r="98" fill="none" stroke="var(--soc-border)" stroke-width="1" stroke-dasharray="3 5"/>');
-	// Guide rings at scaled tick boundaries
-	p.push('<circle cx="150" cy="150" r="56" fill="none" stroke="var(--soc-border)" stroke-width="0.5" opacity="0.35"/>');
-	p.push('<circle cx="150" cy="150" r="69" fill="none" stroke="var(--soc-border)" stroke-width="0.5" opacity="0.35"/>');
-	p.push('<circle cx="150" cy="150" r="83" fill="none" stroke="var(--soc-border)" stroke-width="0.5" opacity="0.35"/>');
-	// Ring labels — at 9 and 3 o'clock inside the BND inner ring (r<56 from centre)
-	p.push('<text x="107" y="153" text-anchor="middle" fill="#00c8ff" font-size="10" font-weight="700" font-family="monospace" opacity="0.9">◄BND</text>');
-	p.push('<text x="193" y="153" text-anchor="middle" fill="#ff9800" font-size="10" font-weight="700" font-family="monospace" opacity="0.9">UNB►</text>');
-
-	// Heartbeat pulse on BND ring when new flows arrive
-	if (pulsing) {
-		p.push('<circle cx="150" cy="150" r="63" fill="none" stroke="#00c8ff" stroke-width="2" opacity="0.6" style="animation:sqm-pulse 1.2s ease-out forwards"/>');
-	}
-
-	// 90 tick marks scaled to fit inside compass inner fill (r<98):
-	//   BND inner anti-clockwise: r=57–67
-	//   UNB outer clockwise:      r=71–81
-	for (var i = 0; i < TICKS; i++) {
-		// UNB outer: clockwise (r=71–81)
-		var degU = (i / TICKS) * 360 - 90;
-		var radU = degU * Math.PI / 180;
-		var cU = Math.cos(radU), sU = Math.sin(radU);
-		var litU = i < unbLit;
-		var isEdgeU = litU && i === unbLit - 1;
-		p.push('<line x1="'+(cx+71*cU).toFixed(1)+'" y1="'+(cy+71*sU).toFixed(1)+
-		       '" x2="'+(cx+81*cU).toFixed(1)+'" y2="'+(cy+81*sU).toFixed(1)+
-		       '" stroke="'+(litU?'#ff9800':'var(--soc-border)')+'"'+
-		       ' stroke-width="1.5" stroke-linecap="round" opacity="'+(litU?'0.9':'0.22')+'"'+
-		       (isEdgeU?' filter="url(#f-tn6)"':'')+' />');
-
-		// BND inner: anti-clockwise (r=57–67)
-		var degB = -90 - (i / TICKS) * 360;
-		var radB = degB * Math.PI / 180;
-		var cB = Math.cos(radB), sB = Math.sin(radB);
-		var litB = i < bndLit;
-		var isEdgeB = litB && i === bndLit - 1;
-		p.push('<line x1="'+(cx+57*cB).toFixed(1)+'" y1="'+(cy+57*sB).toFixed(1)+
-		       '" x2="'+(cx+67*cB).toFixed(1)+'" y2="'+(cy+67*sB).toFixed(1)+
-		       '" stroke="'+(litB?'#00c8ff':'var(--soc-border)')+'"'+
-		       ' stroke-width="1.5" stroke-linecap="round" opacity="'+(litB?'0.9':'0.22')+'"'+
-		       (isEdgeB?' filter="url(#f-tn4)"':'')+' />');
-	}
-
-	// Centre readout — mode + status at top, BND count large, IPv4/IPv6 split, UNB below
-	p.push('<text x="150" y="113" text-anchor="middle" fill="var(--soc-text)" font-size="11" font-weight="700" font-family="monospace" letter-spacing="0">'+modeText+'</text>');
-	p.push('<text x="150" y="125" text-anchor="middle" fill="'+statusCol+'" font-size="10" font-weight="700" font-family="monospace" letter-spacing="0">'+statusText+'</text>');
-	p.push('<text x="150" y="145" text-anchor="middle" fill="'+bndColor+'" font-size="24" font-weight="700" font-family="monospace">'+bndTot+'</text>');
-	p.push('<text x="150" y="157" text-anchor="middle" fill="var(--soc-muted)" font-size="10" font-weight="700" font-family="monospace" letter-spacing="0">'+_('BOUND')+'</text>');
-	p.push('<text x="117" y="176" text-anchor="middle" fill="#00c8ff"  font-size="10" font-weight="600" font-family="monospace">v4: '+n4+'</text>');
-	p.push('<text x="183" y="176" text-anchor="middle" fill="#9c27b0"  font-size="10" font-weight="600" font-family="monospace">v6: '+n6+'</text>');
-	p.push('<text x="150" y="190" text-anchor="middle" fill="'+unbColor+'" font-size="15" font-weight="700" font-family="monospace">'+unbTot+'</text>');
-	p.push('<text x="150" y="201" text-anchor="middle" fill="var(--soc-muted)" font-size="10" font-weight="700" font-family="monospace" letter-spacing="0">'+_('UNBOUND')+'</text>');
-
-	return p.join('');
-}
-
 /* ── PPE Terminal Panel ── */
 function renderPpeFlowTable(entries, accent) {
 	var headers = [_('Index'), _('State'), _('Type'), _('Original Flow'), _('New Flow'), _('Ethernet')];
@@ -543,20 +437,69 @@ function arcPath(cx, cy, r, startDeg, endDeg) {
 	       e[0].toFixed(1)+' '+e[1].toFixed(1);
 }
 
-function needleTip(latencyMs) {
-	// Full west arc 120°→240° (120° sweep). Log scale so low-latency range is sensitive.
-	// 0ms = 120° (lower-left, good), 100ms = 240° (upper-left, bad/near north)
-	var clamped = Math.min(Math.max(latencyMs||0, 0), 100);
-	var logPct = Math.log(clamped + 1) / Math.log(101); // 0→0, 100ms→1
-	var deg = 120 + logPct * 120;
-	var rad = deg * Math.PI / 180;
-	return [150 + 75 * Math.cos(rad), 150 + 75 * Math.sin(rad)];
-}
-
 function latencyColor(ms) {
 	if (ms <= 60) return '#00cc44';
 	if (ms <= 100) return '#f5a623';
 	return '#d0021b';
+}
+
+/* ── Shared 270° Dial Helpers ── */
+var DIAL_START = 135;
+var DIAL_SWEEP = 270;
+var DIAL_R     = 80;
+
+function dialPoint(frac, r) {
+	var deg = DIAL_START + DIAL_SWEEP * Math.max(0, Math.min(1, frac));
+	var rad = deg * Math.PI / 180;
+	return [150 + r * Math.cos(rad), 150 + r * Math.sin(rad)];
+}
+
+/**
+ * Shared clockwise 270° gauge: threshold zone track, progress arc, scale ticks
+ * and 0 / mid / max labels. All five dashboard dials use the same geometry so a
+ * reading means the same thing on every card.
+ */
+function dialFrame(frac, color, zones, labels) {
+	frac = Math.max(0, Math.min(1, isFinite(frac) ? frac : 0));
+	var p = [];
+	var full = arcPath(150, 150, DIAL_R, DIAL_START, DIAL_START + DIAL_SWEEP);
+	p.push('<path d="'+full+'" fill="none" stroke="var(--soc-border)" stroke-width="9" opacity="0.35"/>');
+
+	(zones || []).forEach(function(z) {
+		if (z.to <= z.from) return;
+		var a0 = DIAL_START + DIAL_SWEEP * Math.max(0, Math.min(1, z.from));
+		var a1 = DIAL_START + DIAL_SWEEP * Math.max(0, Math.min(1, z.to));
+		p.push('<path d="'+arcPath(150, 150, DIAL_R, a0, a1)+'" fill="none" stroke="'+z.color+
+		       '" stroke-width="9" opacity="0.22" stroke-linecap="butt"/>');
+	});
+
+	if (frac > 0.001) {
+		p.push('<path d="'+arcPath(150, 150, DIAL_R, DIAL_START, DIAL_START + DIAL_SWEEP * frac)+
+		       '" fill="none" stroke="'+color+'" stroke-width="9" stroke-linecap="round"/>');
+	}
+
+	// 21 scale marks (every 5%, major at 0/25/50/75/100)
+	var TICKS = 20;
+	for (var i = 0; i <= TICKS; i++) {
+		var t = i / TICKS;
+		var major = (i % 5 === 0);
+		var pt1 = dialPoint(t, major ? 87 : 90);
+		var pt2 = dialPoint(t, 95);
+		var lit = t <= frac + 0.0001;
+		p.push('<line x1="'+pt1[0].toFixed(1)+'" y1="'+pt1[1].toFixed(1)+
+		       '" x2="'+pt2[0].toFixed(1)+'" y2="'+pt2[1].toFixed(1)+
+		       '" stroke="'+(lit ? color : 'var(--soc-border)')+
+		       '" stroke-width="'+(major ? '1.7' : '1')+'" stroke-linecap="round" opacity="'+(lit ? '0.95' : '0.4')+'"/>');
+	}
+
+	(labels || []).forEach(function(l) {
+		var pt = dialPoint(l.pct, 63);
+		p.push('<text x="'+pt[0].toFixed(1)+'" y="'+(pt[1] + 3).toFixed(1)+
+		       '" text-anchor="middle" fill="var(--soc-muted)" font-size="8" font-weight="600" font-family="monospace">'+
+		       l.text+'</text>');
+	});
+
+	return p.join('');
 }
 
 /* ── Conflict Alerts ── */
@@ -731,141 +674,91 @@ function compassState(bypass, hwBuf, jitter, wan, wifi, bridge, mode) {
 	};
 }
 
-function buildCompassSVG(cs, mode, ppe, ti) {
-	var cx=150, cy=150;
-	var npuOpacity  = cs.npuActive ? '1'    : cs.hwEnabled ? '0.45' : '0.2';
-	var cpuOpacity  = !cs.hwEnabled ? '1'   : cs.npuActive ? '0.2'  : '0.45';
-	var npuGlow     = cs.npuActive  ? ' filter="url(#f-cyan)"'   : '';
-	var cpuGlow     = !cs.hwEnabled ? ' filter="url(#f-orange)"' : '';
-	var eastOpacity = cs.eastAlarm ? '1' : '0.45';
-	var eastGlow    = cs.eastAlarm ? ' filter="url(#f-red)"'  : '';
-	var southOpacity= cs.hwBuf.pulsing ? '1' : '0.45';
-	var southAnim   = cs.hwBuf.pulsing ? ' style="animation:sqm-pulse 1.5s ease-in-out infinite"' : '';
-	var tip = needleTip(cs.latMs);
-	var ppeRing = _cnPpeRingStyle(ppe, ti);
+/* ── WAN Latency Dial (replaces the old quadrant compass) ── */
+function escSvg(s) {
+	return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
 
-	// Arc paths
-	var pNpuOuter = arcPath(cx,cy,132, 210,330);
-	var pNpuInner = arcPath(cx,cy,118, 210,330);
-	var pEast     = arcPath(cx,cy,126, 300, 60);
-	var pSouth    = arcPath(cx,cy,126,  30,150);
-	var pWest     = arcPath(cx,cy,126, 120,240);
+function buildLatencyTacho(cs, jitter) {
+	jitter = jitter || {};
+	var hasData = cs.latMs > 0;
+	var latMs   = cs.latMs || 0;
+	var latCol  = hasData ? cs.latColor : '#888';
+	var frac    = hasData ? Math.min(1, latMs / 120) : 0;
+	var p = [];
 
-	// Text label paths (pre-computed at r=140 for north, r=138 for others)
-	// North CW 215→325: text curves along top, reads L→R
-	var tpN = 'M 35.3 69.7 A 140 140 0 0 1 264.7 69.7';
-	// South CCW 150→30: text curves along bottom, reads L→R
-	var tpS = 'M 30.5 219.0 A 138 138 0 0 0 269.5 219.0';
-	// East CW 300→60: text curves along right side, reads top→bottom
-	var tpE = 'M 219.0 30.5 A 138 138 0 0 1 219.0 269.5';
-	// West CCW 240→120: text curves along left side, reads top→bottom
-	var tpW = 'M 81.0 30.5 A 138 138 0 0 0 81.0 269.5';
+	p.push(dialFrame(frac, latCol, [
+		{ from: 0,             to: 0.5,       color: '#00cc44' },
+		{ from: 0.5,           to: 100 / 120, color: '#f5a623' },
+		{ from: 100 / 120,     to: 1,         color: '#d0021b' }
+	], [
+		{ pct: 0,   text: '0' },
+		{ pct: 0.5, text: '60' },
+		{ pct: 1,   text: '120' }
+	]));
 
-	return '<svg viewBox="-8 -8 316 316" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:326px;display:block;margin:0 auto">' +
-	'<defs>' +
-	'<filter id="f-cyan"  x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur in="SourceGraphic" stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-	'<filter id="f-orange" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur in="SourceGraphic" stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-	'<filter id="f-red"   x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur in="SourceGraphic" stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-	'<filter id="f-tn4"  x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur in="SourceGraphic" stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-	'<filter id="f-tn6"  x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur in="SourceGraphic" stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-	'<path id="tp-north" d="'+tpN+'" fill="none"/>' +
-	'<path id="tp-south" d="'+tpS+'" fill="none"/>' +
-	'<path id="tp-east"  d="'+tpE+'" fill="none"/>' +
-	'<path id="tp-west"  d="'+tpW+'" fill="none"/>' +
-	'</defs>' +
-	// Outer background
-	'<circle cx="150" cy="150" r="148" style="fill:var(--soc-card-bg)" stroke="var(--soc-border)" stroke-width="1"/>' +
-	// Tachometer embedded inside compass inner fill
-	'<g id="cp-tacho">'+buildTachoInner(ppe, cs, mode)+'</g>' +
-	// North: NPU arc (outer, cyan)
-	'<path id="cp-arc-npu" d="'+pNpuOuter+'" fill="none" stroke="#00c8ff" stroke-width="10" stroke-linecap="round" opacity="'+npuOpacity+'"'+npuGlow+'/>' +
-	// North: CPU arc (inner, orange)
-	'<path id="cp-arc-cpu" d="'+pNpuInner+'" fill="none" stroke="#ff6b35" stroke-width="8"  stroke-linecap="round" opacity="'+cpuOpacity+'"'+cpuGlow+'/>' +
-	// East: integrity arc
-	'<path id="cp-arc-east" d="'+pEast+'" fill="none" stroke="'+cs.eastColor+'" stroke-width="9" stroke-linecap="round" opacity="'+eastOpacity+'"'+eastGlow+'/>' +
-	// South: HW buffer arc
-	'<path id="cp-arc-south" d="'+pSouth+'" fill="none" stroke="'+cs.hwBuf.color+'" stroke-width="9" stroke-linecap="round" opacity="'+southOpacity+'"'+southAnim+'/>' +
-	// West: latency arc
-	'<path id="cp-arc-west" d="'+pWest+'" fill="none" stroke="'+cs.latColor+'" stroke-width="9" stroke-linecap="round" opacity="0.7"/>' +
-	// Quadrant labels — curved textPath following each arc
-	'<text font-size="11" font-weight="600" font-family="monospace" letter-spacing="0" opacity="0.9" id="cp-lbl-north" fill="#00c8ff"><textPath href="#tp-north" startOffset="50%" text-anchor="middle">'+_('NPU PATH')+'</textPath></text>' +
-	'<text font-size="11" font-weight="600" font-family="monospace" letter-spacing="0" opacity="0.9" id="cp-lbl-south"><textPath href="#tp-south" startOffset="50%" text-anchor="middle">'+_('HW BUFFER')+'</textPath></text>' +
-	'<text font-size="11" font-weight="600" font-family="monospace" letter-spacing="0" opacity="0.9" id="cp-lbl-east"><textPath href="#tp-east"  startOffset="50%" text-anchor="middle">'+_('INTEGRITY')+'</textPath></text>' +
-	'<text font-size="11" font-weight="600" font-family="monospace" letter-spacing="0" opacity="0.9" id="cp-lbl-west"><textPath href="#tp-west"  startOffset="50%" text-anchor="middle">'+_('LATENCY')+'</textPath></text>' +
-	// Latency needle
-	'<line id="cp-needle" x1="150" y1="150" x2="'+tip[0].toFixed(1)+'" y2="'+tip[1].toFixed(1)+'" stroke="'+cs.latColor+'" stroke-width="2.5" stroke-linecap="round" opacity="0.9"/>' +
-	'<circle id="cp-needle-pivot" cx="150" cy="150" r="4" fill="'+cs.latColor+'" opacity="0.9"/>' +
-	// PPE state ring outside compass disc — cyan=BND present, invisible otherwise
-	'<circle id="cp-ppe-glow" cx="150" cy="150" r="150" fill="none" stroke="'+ppeRing.color+'" stroke-width="5" style="'+ppeRing.style+'"/>' +
-	// Solid silver outer ring — outermost dashboard border
-	'<circle cx="150" cy="150" r="155" fill="none" stroke="#222222" stroke-width="2.5"/>' +
+	p.push('<text x="150" y="106" text-anchor="middle" fill="var(--soc-muted)" font-size="12" font-weight="700" font-family="monospace">'+_('WAN Latency')+'</text>');
+
+	if (hasData) {
+		p.push('<text x="150" y="140" text-anchor="middle" fill="'+latCol+'" font-weight="700" font-family="monospace">' +
+		       '<tspan font-size="26">'+latMs.toFixed(1)+'</tspan><tspan font-size="10"> ms</tspan></text>');
+	} else {
+		p.push('<text x="150" y="140" text-anchor="middle" fill="var(--soc-muted)" font-size="22" font-weight="700" font-family="monospace">' +
+		       (jitter.available === false ? 'N/A' : '---') + '</text>');
+	}
+
+	p.push('<text x="150" y="157" text-anchor="middle" fill="var(--soc-muted)" font-size="9.5" font-family="monospace">' +
+	       _('Jitter') + ': ' + Number(jitter.jitter || 0).toFixed(1) + ' ms</text>');
+
+	var statusText, statusCol;
+	if (!hasData) {
+		statusText = jitter.available === false ? 'N/A' : '---';
+		statusCol  = '#888';
+	} else if (latMs <= 60) {
+		statusText = _('Good'); statusCol = '#00cc44';
+	} else if (latMs <= 100) {
+		statusText = _('Fair'); statusCol = '#f5a623';
+	} else {
+		statusText = _('Poor'); statusCol = '#d0021b';
+	}
+	p.push('<text x="150" y="174" text-anchor="middle" fill="'+statusCol+'" font-size="9.5" font-weight="700" font-family="monospace">'+statusText+'</text>');
+
+	p.push('<text x="150" y="219" text-anchor="middle" fill="var(--soc-muted)" font-size="8.5" font-family="monospace">' +
+	       escSvg(jitter.target || '223.5.5.5') + '</text>');
+	return p.join('');
+}
+
+function buildLatencySVG(cs, jitter, ppe, ti) {
+	var ring = _cnPpeRingStyle(ppe, ti);
+	return '<svg viewBox="35 35 230 230" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:326px;display:block;margin:0 auto">' +
+	'<circle id="lat-glow" cx="150" cy="150" r="104" fill="none" stroke="'+ring.color+'" stroke-width="6" style="'+ring.style+'"/>' +
+	'<circle cx="150" cy="150" r="102" style="fill:var(--soc-card-bg)" stroke="var(--soc-border)" stroke-width="1"/>' +
+	'<g id="lat-tacho">'+buildLatencyTacho(cs, jitter)+'</g>' +
+	'<circle cx="150" cy="150" r="109" fill="none" stroke="#222222" stroke-width="2.5"/>' +
 	'</svg>';
 }
 
-function updateCompassSVG(cs, mode, ppe, ti) {
-	function sa(id, attr, val) { var el=document.getElementById(id); if(el) el.setAttribute(attr, val); }
-
-	var npuOpacity  = cs.npuActive ? '1'    : cs.hwEnabled ? '0.45' : '0.2';
-	var cpuOpacity  = !cs.hwEnabled ? '1'   : cs.npuActive ? '0.2'  : '0.45';
-	var eastOpacity = cs.eastAlarm ? '1' : '0.45';
-	var southOpacity= cs.hwBuf.pulsing ? '1' : '0.45';
-	var tip = needleTip(cs.latMs);
-
-	sa('cp-arc-npu',   'opacity', npuOpacity);
-	sa('cp-arc-cpu',   'opacity', cpuOpacity);
-	sa('cp-arc-east',  'stroke',  cs.eastColor);
-	sa('cp-arc-east',  'opacity', eastOpacity);
-	sa('cp-arc-south', 'stroke',  cs.hwBuf.color);
-	sa('cp-arc-south', 'opacity', southOpacity);
-	sa('cp-arc-west',  'stroke',  cs.latColor);
-
-	// SQM pulse animation
-	var south = document.getElementById('cp-arc-south');
-	if (south) south.style.animation = cs.hwBuf.pulsing ? 'sqm-pulse 1.5s ease-in-out infinite' : '';
-
-	// NPU glow
-	var arcNpu = document.getElementById('cp-arc-npu');
-	if (arcNpu) { if(cs.npuActive) arcNpu.setAttribute('filter','url(#f-cyan)'); else arcNpu.removeAttribute('filter'); }
-	var arcCpu = document.getElementById('cp-arc-cpu');
-	if (arcCpu) { if(!cs.hwEnabled) arcCpu.setAttribute('filter','url(#f-orange)'); else arcCpu.removeAttribute('filter'); }
-	var arcEast = document.getElementById('cp-arc-east');
-	if (arcEast) { if(cs.eastAlarm) arcEast.setAttribute('filter','url(#f-red)'); else arcEast.removeAttribute('filter'); }
-
-	sa('cp-needle',       'x2',    tip[0].toFixed(1));
-	sa('cp-needle',       'y2',    tip[1].toFixed(1));
-	sa('cp-needle',       'stroke',cs.latColor);
-	sa('cp-needle-pivot', 'fill',  cs.latColor);
-	sa('cp-lbl-south',    'fill',  cs.hwBuf.color);
-
-	// Update compass label text (translations may not be ready during initial render)
-	var cpText = document.getElementById('cp-lbl-north');
-	if (cpText) { var tp = cpText.querySelector('textPath'); if (tp) tp.textContent = _('NPU PATH'); }
-	cpText = document.getElementById('cp-lbl-south');
-	if (cpText) { var tp = cpText.querySelector('textPath'); if (tp) tp.textContent = _('HW BUFFER'); }
-	cpText = document.getElementById('cp-lbl-east');
-	if (cpText) { var tp = cpText.querySelector('textPath'); if (tp) tp.textContent = _('INTEGRITY'); }
-	cpText = document.getElementById('cp-lbl-west');
-	if (cpText) { var tp = cpText.querySelector('textPath'); if (tp) tp.textContent = _('LATENCY'); }
-	sa('cp-lbl-west',     'fill',  cs.latColor);
-	sa('cp-lbl-east',     'fill',  cs.eastColor);
-
-	// Rebuild tachometer group (also updates mode/status text inside)
-	var tg = document.getElementById('cp-tacho');
-	if (tg) tg.innerHTML = buildTachoInner(ppe, cs, mode);
-
-	// PPE state ring on compass outer edge
-	var ppeGlow = document.getElementById('cp-ppe-glow');
-	if (ppeGlow) {
-		var ppeRing = _cnPpeRingStyle(ppe, ti);
-		ppeGlow.setAttribute('stroke', ppeRing.color);
-		ppeGlow.setAttribute('style', ppeRing.style);
+function updateLatencySVG(cs, jitter, ppe, ti) {
+	var glow = document.getElementById('lat-glow');
+	if (glow) {
+		var ring = _cnPpeRingStyle(ppe, ti);
+		glow.setAttribute('stroke', ring.color);
+		glow.setAttribute('style', ring.style);
 	}
+	var tg = document.getElementById('lat-tacho');
+	if (tg) tg.innerHTML = buildLatencyTacho(cs, jitter);
 }
 
-/* ── CPU/NPU Load Tachometer ── */
+/* ── CPU/NPU Load Dial ── */
+function cpuLoadColor(pct) {
+	if (pct > 85) return '#d0021b';
+	if (pct > 60) return '#f5a623';
+	return '#00cc44';
+}
+
 function buildCpuNpuTacho(cs, ppe, st, ti) {
 	st = st || {};
-	var cpuPct     = cs.cpuPct || 0;
+	var cpuPct     = Math.max(0, Math.min(100, Math.round(cs.cpuPct || 0)));
 	var ppeBound   = (ppe.bnd || {}).total || 0;
 	var ppeUnb     = (ppe.unb || {}).total || 0;
 	var ppeTotal   = ppeBound + ppeUnb;
@@ -875,80 +768,38 @@ function buildCpuNpuTacho(cs, ppe, st, ti) {
 	// CPU frequency — same source as the existing freq bar
 	var fs       = freqBarState(st.cpu_hw_freq, st.cpu_min_freq, st.cpu_max_freq, st.pll_freq_mhz, st.cpu_governor);
 	var freqMhz  = Math.round(fs.freq / 1000);
-	var governor = (st.cpu_governor && st.cpu_governor !== 'unknown') ? governorLabel(st.cpu_governor) : '';
 
 	// Colours
 	var npuStatusCol = cs.npuActive ? '#00c8ff' : (cs.hwEnabled ? '#888' : '#ff6b35');
 	var npuStatus    = cs.npuActive ? _('HW ACCELERATED') : (cs.hwEnabled ? _('NPU IDLE') : _('CPU PATH'));
 	var npuColor     = offloadPct > 60 ? '#00c8ff' : offloadPct > 30 ? '#f5a623' : '#888';
+	var loadCol      = cpuLoadColor(cpuPct);
 
-	var TICKS = 90;
-	// Outer ring (CW, r=71-81): CPU frequency, 500–1400 MHz
-	var FREQ_MIN = 500, FREQ_MAX = 1400;
-	var freqLit = Math.round(Math.max(0, Math.min(TICKS, (freqMhz - FREQ_MIN) / (FREQ_MAX - FREQ_MIN) * TICKS)));
-	// Inner ring (anti-CW, r=57-67): CPU load, 0–100% = full scale
-	var cpuLit = Math.round(Math.min(cpuPct, 100) / 100 * TICKS);
-
-	var cx = 150, cy = 150;
 	var p = [];
+	p.push(dialFrame(cpuPct / 100, loadCol, [
+		{ from: 0,    to: 0.6,  color: '#00cc44' },
+		{ from: 0.6,  to: 0.85, color: '#f5a623' },
+		{ from: 0.85, to: 1,    color: '#d0021b' }
+	], [
+		{ pct: 0,   text: '0' },
+		{ pct: 0.5, text: '50' },
+		{ pct: 1,   text: '100' }
+	]));
 
-	// Inner fill + boundary rings
-	p.push('<circle cx="150" cy="150" r="97" style="fill:var(--soc-border)" opacity="0.1"/>');
-	p.push('<circle cx="150" cy="150" r="98" fill="none" stroke="var(--soc-border)" stroke-width="1" stroke-dasharray="3 5"/>');
-	p.push('<circle cx="150" cy="150" r="56" fill="none" stroke="var(--soc-border)" stroke-width="0.5" opacity="0.35"/>');
-	p.push('<circle cx="150" cy="150" r="69" fill="none" stroke="var(--soc-border)" stroke-width="0.5" opacity="0.35"/>');
-	p.push('<circle cx="150" cy="150" r="83" fill="none" stroke="var(--soc-border)" stroke-width="0.5" opacity="0.35"/>');
+	p.push('<text x="150" y="106" text-anchor="middle" fill="var(--soc-muted)" font-size="12" font-weight="700" font-family="monospace">'+_('CPU Load')+'</text>');
+	p.push('<text x="150" y="139" text-anchor="middle" fill="'+loadCol+'" font-weight="700" font-family="monospace">' +
+	       '<tspan font-size="27">'+cpuPct+'</tspan><tspan font-size="13">%</tspan></text>');
+	p.push('<text x="150" y="155" text-anchor="middle" fill="#00cc44" font-size="10" font-weight="700" font-family="monospace">' +
+	       (freqMhz ? freqMhz + ' MHz' : 'N/A') + '</text>');
+	p.push('<text x="150" y="171" text-anchor="middle" fill="'+npuStatusCol+'" font-size="9" font-weight="600" font-family="monospace">'+npuStatus+'</text>');
+	p.push('<text x="150" y="187" text-anchor="middle" fill="'+npuColor+'" font-size="9" font-weight="700" font-family="monospace">' +
+	       _('Offload') + ' ' + offloadPct + '%</text>');
 
-	// Ring labels at 9 and 3 o'clock
-	p.push('<text x="107" y="153" text-anchor="middle" fill="#ffe066" font-size="9" font-weight="600" font-family="monospace" opacity="0.85">◄'+_('LOAD')+'</text>');
-	p.push('<text x="193" y="153" text-anchor="middle" fill="#00cc44" font-size="9" font-weight="600" font-family="monospace" opacity="0.85">'+_('FREQ')+'►</text>');
-
-	// Tachometer ticks
-	for (var i = 0; i < TICKS; i++) {
-		// Outer ring (CW, r=71-81): CPU frequency
-		var degU = (i / TICKS) * 360 - 90;
-		var radU = degU * Math.PI / 180;
-		var cU = Math.cos(radU), sU = Math.sin(radU);
-		var litU = i < freqLit, isEdgeU = litU && i === freqLit - 1;
-		p.push('<line x1="'+(cx+71*cU).toFixed(1)+'" y1="'+(cy+71*sU).toFixed(1)+
-		       '" x2="'+(cx+81*cU).toFixed(1)+'" y2="'+(cy+81*sU).toFixed(1)+
-		       '" stroke="'+(litU ? '#00cc44' : 'var(--soc-border)')+'"'+
-		       ' stroke-width="1.5" stroke-linecap="round" opacity="'+(litU?'0.9':'0.22')+'"'+
-		       (isEdgeU?' filter="url(#f-cn-cpu)"':'')+' />');
-
-		// Inner ring (anti-CW, r=57-67): CPU load
-		var degB = -90 - (i / TICKS) * 360;
-		var radB = degB * Math.PI / 180;
-		var cB = Math.cos(radB), sB = Math.sin(radB);
-		var litB = i < cpuLit, isEdgeB = litB && i === cpuLit - 1;
-		p.push('<line x1="'+(cx+57*cB).toFixed(1)+'" y1="'+(cy+57*sB).toFixed(1)+
-		       '" x2="'+(cx+67*cB).toFixed(1)+'" y2="'+(cy+67*sB).toFixed(1)+
-		       '" stroke="'+(litB ? '#ffe066' : 'var(--soc-border)')+'"'+
-		       ' stroke-width="1.5" stroke-linecap="round" opacity="'+(litB?'0.9':'0.22')+'"'+
-		       (isEdgeB?' filter="url(#f-cn-npu)"':'')+' />');
-	}
-
-	// Centre readout
-	if (governor) p.push('<text x="150" y="118" text-anchor="middle" fill="var(--soc-text)" font-size="7" font-family="monospace" letter-spacing="0">'+governor+'</text>');
-	if (freqMhz)  p.push('<text x="150" y="130" text-anchor="middle" fill="#00cc44" font-size="9" font-weight="700" font-family="monospace">'+freqMhz+' MHz</text>');
-	p.push('<text x="150" y="148" text-anchor="middle" fill="#ffe066" font-size="22" font-weight="700" font-family="monospace">'+cpuPct+'%</text>');
-	p.push('<text x="150" y="159" text-anchor="middle" fill="#ffe066" font-size="9" font-weight="600" font-family="monospace" letter-spacing="0">CPU</text>');
-	p.push('<text x="150" y="175" text-anchor="middle" fill="'+npuStatusCol+'" font-size="9" font-weight="600" font-family="monospace">'+npuStatus+'</text>');
-	p.push('<text x="150" y="190" text-anchor="middle" fill="'+npuColor+'" font-size="13" font-weight="700" font-family="monospace">'+offloadPct+'%</text>');
-	p.push('<text x="150" y="200" text-anchor="middle" fill="var(--soc-muted)" font-size="8" font-family="monospace" letter-spacing="0">'+_('OFFLOAD %')+'</text>');
-
-	// PLE pool — curved textPath at r=91, south arc (CCW 160°→20°), outside the freq ring.
-	// Matches the "UNB/BND FLOWS" curved-text style used on the WiFi band gauges.
 	var pleFree = (ti && typeof ti.ple_free === 'number') ? ti.ple_free : -1;
 	var pleH    = pleHealth(pleFree);
 	var pleStr  = formatPleCount(pleFree);
-	var plR  = 91;
-	var plSX = (150 + plR * Math.cos(160 * Math.PI / 180)).toFixed(1);
-	var plSY = (150 + plR * Math.sin(160 * Math.PI / 180)).toFixed(1);
-	var plEX = (150 + plR * Math.cos( 20 * Math.PI / 180)).toFixed(1);
-	var plEY = (150 + plR * Math.sin( 20 * Math.PI / 180)).toFixed(1);
-	p.push('<defs><path id="cn-ple-arc" d="M '+plSX+' '+plSY+' A '+plR+' '+plR+' 0 0 0 '+plEX+' '+plEY+'" fill="none"/></defs>');
-	p.push('<text font-size="9" font-weight="600" font-family="monospace" fill="'+pleH.color+'" opacity="0.9" letter-spacing="0"><textPath href="#cn-ple-arc" startOffset="50%" text-anchor="middle">PLE '+pleStr+' ● '+pleH.text+'</textPath></text>');
+	p.push('<text x="150" y="219" text-anchor="middle" fill="'+pleH.color+'" font-size="8.5" font-weight="600" font-family="monospace">' +
+	       'PLE ' + pleStr + ' ● ' + pleH.text + '</text>');
 
 	return p.join('');
 }
@@ -977,10 +828,6 @@ function buildCpuNpuCompassSVG(cs, ppe, st, ti) {
 	// viewBox tightly wraps the tachometer (r=102 outer circle + glow headroom + silver ring)
 	var ring = _cnPpeRingStyle(ppe, ti);
 	return '<svg viewBox="35 35 230 230" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:326px;display:block;margin:0 auto">' +
-	'<defs>' +
-	'<filter id="f-cn-cpu" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur in="SourceGraphic" stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-	'<filter id="f-cn-npu" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur in="SourceGraphic" stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-	'</defs>' +
 	// PPE/PLE-state ring rendered BEFORE outer circle so the circle fill covers the inward bleed
 	'<circle id="cn-glow" cx="150" cy="150" r="104" fill="none" stroke="'+ring.color+'" stroke-width="6" style="'+ring.style+'"/>' +
 	// Outer border — tight around the tachometer content
@@ -1004,16 +851,7 @@ function updateCpuNpuCompassSVG(cs, ppe, st, ti) {
 	if (tg) tg.innerHTML = buildCpuNpuTacho(cs, ppe, st, ti);
 }
 
-/* ── WiFi Band Tachometers ── */
-function _wifiBandHealth(ws) {
-	var stations = ws ? (ws.stations || 0) : 0;
-	if (stations === 0) return { text: _('NO CLIENTS'), color: '#888' };
-	var rty = ws.retry_pct || 0;
-	if (rty > 50) return { text: _('WEAK'), color: '#f44336' };
-	if (rty > 20) return { text: _('FAIR'), color: '#ff9800' };
-	return { text: _('GOOD'), color: '#4caf50' };
-}
-
+/* ── WiFi Band Dials ── */
 function _wifiPpeRingStyle(ws, ppe, bandIdx) {
 	ws = ws || {};
 	// No ring if this band has no connected clients
@@ -1028,105 +866,67 @@ function _wifiPpeRingStyle(ws, ppe, bandIdx) {
 	return { style: 'filter:blur('+blur+'px);opacity:'+op, color: '#00c8ff' };
 }
 
+function retryHealthColor(pct) {
+	if (pct > 50) return '#f44336';
+	if (pct > 20) return '#ff9800';
+	return '#4caf50';
+}
+
 function buildWifiBandTacho(bandIdx, ws, qType, bndCount, unbCount) {
 	ws = ws || {};
-	var info    = bandInfo[bandIdx] || { name: _('Band %d').format(bandIdx), accent: '#888' };
+	var info     = bandInfo[bandIdx] || { name: _('Band %d').format(bandIdx), accent: '#888' };
 	var accent   = info.accent;
-	var retryCol = info.rtyCol || '#888';
-	// Effective throughput: link capacity × success rate (1 − retry fraction)
-	// Uses avg_exp_throughput since MT7996 HW TX path bypasses all kernel byte counters
-	var mbps    = (ws.avg_exp_throughput || 0) * (100 - (ws.retry_pct || 0)) / 100;
-	var retryVal = ws.retry_pct || 0;
 	var stations = ws.stations || 0;
-	var signal   = ws.avg_signal || 0;
 	var maxScale = info.maxMbps || 1000;
-
-	var TICKS = 90;
-	var txLit    = Math.round(Math.min(TICKS, (mbps / maxScale) * TICKS));
-	var retryLit = Math.round(retryVal / 100 * TICKS); // 0–100% maps to 0–90 ticks
-
-	var cx = 150, cy = 150;
 	var p = [];
 
-	// Background boundary rings
-	p.push('<circle cx="150" cy="150" r="97" style="fill:var(--soc-border)" opacity="0.1"/>');
-	p.push('<circle cx="150" cy="150" r="98" fill="none" stroke="var(--soc-border)" stroke-width="1" stroke-dasharray="3 5"/>');
-	p.push('<circle cx="150" cy="150" r="56" fill="none" stroke="var(--soc-border)" stroke-width="0.5" opacity="0.35"/>');
-	p.push('<circle cx="150" cy="150" r="69" fill="none" stroke="var(--soc-border)" stroke-width="0.5" opacity="0.35"/>');
-	p.push('<circle cx="150" cy="150" r="83" fill="none" stroke="var(--soc-border)" stroke-width="0.5" opacity="0.35"/>');
-
-	// Ring labels at 9 / 3 o'clock
-	p.push('<text x="107" y="153" text-anchor="middle" fill="'+retryCol+'" font-size="11" font-weight="700" font-family="monospace" opacity="0.9">◄'+_('RETRY')+'</text>');
-	p.push('<text x="193" y="153" text-anchor="middle" fill="'+accent+'" font-size="11" font-weight="700" font-family="monospace" opacity="0.9">'+_('TX')+'►</text>');
-
-	// Tachometer ticks
-	for (var i = 0; i < TICKS; i++) {
-		// Outer ring CW (r=71-81): TX throughput
-		var degU = (i / TICKS) * 360 - 90;
-		var radU = degU * Math.PI / 180;
-		var cU = Math.cos(radU), sU = Math.sin(radU);
-		var litU = i < txLit, edgeU = litU && i === txLit - 1;
-		p.push('<line x1="'+(cx+71*cU).toFixed(1)+'" y1="'+(cy+71*sU).toFixed(1)+
-		       '" x2="'+(cx+81*cU).toFixed(1)+'" y2="'+(cy+81*sU).toFixed(1)+
-		       '" stroke="'+(litU ? accent : 'var(--soc-border)')+'"'+
-		       ' stroke-width="1.5" stroke-linecap="round" opacity="'+(litU?'0.9':'0.22')+'"'+
-		       (edgeU?' filter="url(#f-wifi-tx-'+bandIdx+')"':'')+' />');
-
-		// Inner ring anti-CW (r=57-67): retry health
-		var degB = -90 - (i / TICKS) * 360;
-		var radB = degB * Math.PI / 180;
-		var cB = Math.cos(radB), sB = Math.sin(radB);
-		var litB = i < retryLit, edgeB = litB && i === retryLit - 1;
-		p.push('<line x1="'+(cx+57*cB).toFixed(1)+'" y1="'+(cy+57*sB).toFixed(1)+
-		       '" x2="'+(cx+67*cB).toFixed(1)+'" y2="'+(cy+67*sB).toFixed(1)+
-		       '" stroke="'+(litB ? retryCol : 'var(--soc-border)')+'"'+
-		       ' stroke-width="1.5" stroke-linecap="round" opacity="'+(litB?'0.9':'0.22')+'"'+
-		       (edgeB?' filter="url(#f-wifi-rty-'+bandIdx+')"':'')+' />');
+	// Idle band: compact placeholder instead of an empty dual-ring dial.
+	if (stations === 0) {
+		p.push('<text x="150" y="130" text-anchor="middle" fill="'+accent+'" font-size="16" font-weight="700" font-family="monospace">'+info.name.toUpperCase()+'</text>');
+		p.push('<text x="150" y="154" text-anchor="middle" fill="#888" font-size="11" font-weight="600" font-family="monospace">'+_('NO CLIENTS')+'</text>');
+		p.push('<text x="150" y="176" text-anchor="middle" fill="var(--soc-muted)" font-size="9" font-weight="600" font-family="monospace">' +
+		       _('MAX') + ' ' + Math.round(maxScale) + ' Mbps</text>');
+		return p.join('');
 	}
 
-	// UNB count arc at 12 o'clock (curved textPath, r=91, CW 200°→340°)
-	var unbCnt = unbCount || 0;
-	var uR = 91;
-	var uSX = (150 + uR * Math.cos(200 * Math.PI / 180)).toFixed(1);
-	var uSY = (150 + uR * Math.sin(200 * Math.PI / 180)).toFixed(1);
-	var uEX = (150 + uR * Math.cos(340 * Math.PI / 180)).toFixed(1);
-	var uEY = (150 + uR * Math.sin(340 * Math.PI / 180)).toFixed(1);
-	var uPid = 'wifi-u-arc-'+bandIdx;
-	var unbCol = unbCnt > 0 ? '#ff6b35' : '#555';
-	p.push('<defs><path id="'+uPid+'" d="M '+uSX+' '+uSY+' A '+uR+' '+uR+' 0 0 1 '+uEX+' '+uEY+'" fill="none"/></defs>');
-	p.push('<text font-size="10" font-weight="700" font-family="monospace" fill="'+unbCol+'" opacity="0.9"><textPath href="#'+uPid+'" startOffset="50%" text-anchor="middle">'+unbCnt+' UNB</textPath></text>');
+	var retryVal = ws.retry_pct || 0;
+	// Effective throughput: link capacity × success rate (1 − retry fraction)
+	// Uses avg_exp_throughput since MT7996 HW TX path bypasses all kernel byte counters
+	var mbps    = (ws.avg_exp_throughput || 0) * (100 - retryVal) / 100;
+	var frac    = maxScale > 0 ? Math.min(1, Math.max(0, mbps / maxScale)) : 0;
+	var rCol    = retryHealthColor(retryVal);
+	var signal  = ws.avg_signal || 0;
 
-	// BND count arc at 6 o'clock (curved textPath, r=91, CCW 160°→20°) — opposite health arc
-	var bndCnt = bndCount || 0;
-	var bR = 91;
-	var bSX = (150 + bR * Math.cos(160 * Math.PI / 180)).toFixed(1);
-	var bSY = (150 + bR * Math.sin(160 * Math.PI / 180)).toFixed(1);
-	var bEX = (150 + bR * Math.cos(20 * Math.PI / 180)).toFixed(1);
-	var bEY = (150 + bR * Math.sin(20 * Math.PI / 180)).toFixed(1);
-	var bPid = 'wifi-b-arc-'+bandIdx;
-	var bndCol = bndCnt > 0 ? '#00c8ff' : '#555';
-	p.push('<defs><path id="'+bPid+'" d="M '+bSX+' '+bSY+' A '+bR+' '+bR+' 0 0 0 '+bEX+' '+bEY+'" fill="none"/></defs>');
-	p.push('<text font-size="10" font-weight="700" font-family="monospace" fill="'+bndCol+'" opacity="0.9"><textPath href="#'+bPid+'" startOffset="50%" text-anchor="middle">'+bndCnt+' BND</textPath></text>');
+	p.push(dialFrame(frac, accent, [
+		{ from: 0, to: 1, color: accent }
+	], [
+		{ pct: 0,   text: '0' },
+		{ pct: 0.5, text: String(Math.round(maxScale / 2)) },
+		{ pct: 1,   text: String(Math.round(maxScale)) }
+	]));
 
-	// Centre readout — retry % above band name
-	if (retryVal > 0)
-		p.push('<text x="150" y="109" text-anchor="middle" fill="'+retryCol+'" font-size="10" font-weight="700" font-family="monospace">'+retryVal+'%</text>');
-	p.push('<text x="150" y="121" text-anchor="middle" fill="'+accent+'" font-size="15" font-weight="700" font-family="monospace" letter-spacing="0">'+info.name.toUpperCase()+'</text>');
+	p.push('<text x="150" y="105" text-anchor="middle" fill="'+accent+'" font-size="14" font-weight="700" font-family="monospace">'+info.name.toUpperCase()+'</text>');
 
-	// Main throughput value
-	var mbpsLabel = mbps > 0 ? Math.round(mbps).toString() : (stations > 0 ? '0' : '\u2014');
-	p.push('<text x="150" y="153" text-anchor="middle" fill="'+accent+'" font-size="21" font-weight="700" font-family="monospace">'+mbpsLabel+'</text>');
-	p.push('<text x="150" y="164" text-anchor="middle" fill="'+accent+'" font-size="10" font-weight="700" font-family="monospace" letter-spacing="0">MBPS</text>');
+	var mbpsLabel = mbps <= 0 ? '0' : (mbps >= 100 ? String(Math.round(mbps)) : mbps.toFixed(1));
+	p.push('<text x="150" y="136" text-anchor="middle" fill="'+accent+'" font-weight="700" font-family="monospace">' +
+	       '<tspan font-size="24">'+mbpsLabel+'</tspan><tspan font-size="9"> Mbps</tspan></text>');
+	p.push('<text x="150" y="149" text-anchor="middle" fill="var(--soc-muted)" font-size="8" font-weight="600" font-family="monospace">' +
+	       _('Effective rate') + ' · ' + _('MAX') + ' ' + Math.round(maxScale) + '</text>');
 
-	// Max scale hint
-	p.push('<text x="150" y="175" text-anchor="middle" fill="var(--soc-muted)" font-size="9" font-weight="600" font-family="monospace">'+_('MAX')+' '+Math.round(maxScale)+'</text>');
+	// Retry rate as a horizontal bar with health thresholds (>20% amber, >50% red)
+	p.push('<text x="150" y="163" text-anchor="middle" fill="'+rCol+'" font-size="8.5" font-weight="700" font-family="monospace">' +
+	       _('Retry rate') + ': ' + retryVal.toFixed(1) + '%</text>');
+	var barX = 104, barY = 167, barW = 92;
+	var retryW = barW * Math.min(100, Math.max(0, retryVal)) / 100;
+	p.push('<rect x="'+barX+'" y="'+barY+'" width="'+barW+'" height="7" rx="3.5" fill="var(--soc-bar-track)"/>');
+	if (retryW > 0)
+		p.push('<rect x="'+barX+'" y="'+barY+'" width="'+retryW.toFixed(1)+'" height="7" rx="3.5" fill="'+rCol+'"/>');
 
-	// Station count
-	p.push('<text x="150" y="187" text-anchor="middle" fill="var(--soc-muted)" font-size="10" font-weight="600" font-family="monospace">'+_('%d clients').format(stations)+'</text>');
-
-	// Signal + retry (only when relevant)
-	if (stations > 0 && signal !== 0)
-		p.push('<text x="150" y="200" text-anchor="middle" fill="var(--soc-muted)" font-size="9" font-family="monospace">'+signal+' dBm</text>');
+	var stats = _('%d clients').format(stations);
+	if (signal !== 0) stats += ' · ' + signal + ' dBm';
+	p.push('<text x="150" y="189" text-anchor="middle" fill="var(--soc-muted)" font-size="8.5" font-weight="600" font-family="monospace">'+stats+'</text>');
+	p.push('<text x="150" y="219" text-anchor="middle" fill="var(--soc-muted)" font-size="8.5" font-family="monospace">' +
+	       'BND ' + (bndCount || 0) + ' · UNB ' + (unbCount || 0) + '</text>');
 
 	return p.join('');
 }
@@ -1137,10 +937,6 @@ function buildWifiBandSVG(bandIdx, ws, qType, ppe) {
 	var bndCount = (ppe && ppe.bnd && Array.isArray(ppe.bnd.band_bnd)) ? (ppe.bnd.band_bnd[bandIdx] || 0) : 0;
 	var unbCount = (ppe && ppe.unb && Array.isArray(ppe.unb.band_unb)) ? (ppe.unb.band_unb[bandIdx] || 0) : 0;
 	return '<svg viewBox="35 35 230 230" xmlns="http://www.w3.org/2000/svg" overflow="hidden" style="width:100%;max-width:326px;display:block;margin:0 auto">' +
-	'<defs>' +
-	'<filter id="f-wifi-tx-'+idx+'" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur in="SourceGraphic" stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-	'<filter id="f-wifi-rty-'+idx+'" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur in="SourceGraphic" stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-	'</defs>' +
 	'<circle id="wifi-glow-'+idx+'" cx="150" cy="150" r="104" fill="none" stroke="'+ring.color+'" stroke-width="6" style="'+ring.style+'"/>' +
 	'<circle cx="150" cy="150" r="102" style="fill:var(--soc-card-bg)" stroke="var(--soc-border)" stroke-width="1"/>' +
 	'<g id="wifi-tacho-'+idx+'">'+buildWifiBandTacho(bandIdx, ws, qType, bndCount, unbCount)+'</g>' +
@@ -1547,9 +1343,9 @@ return view.extend({
 		var hwBuf = hwBufferState(fe, ppe, mode);
 		var cs = compassState(bypass, hwBuf, jitter, wan, wifi, bridge, mode);
 
-		// Compass SVG container — tachometer is embedded inside (innerHTML so we can update by element ID)
-		var compassSvgWrap = E('div', { 'class': 'compass-svg-wrap compass-gauge-wrap', 'id': 'compass-svg-wrap' });
-		compassSvgWrap.innerHTML = buildCompassSVG(cs, mode, ppe, ti);
+		// WAN latency dial (latency fill updated in place via innerHTML on poll)
+		var latencySvgWrap = E('div', { 'class': 'compass-svg-wrap compass-gauge-wrap', 'id': 'latency-svg-wrap' });
+		latencySvgWrap.innerHTML = buildLatencySVG(cs, jitter, ppe, ti);
 
 		var cnWrap = E('div', { 'id': 'cpu-npu-svg-wrap', 'class': 'compass-gauge-wrap' });
 		cnWrap.innerHTML = buildCpuNpuCompassSVG(cs, ppe, st, ti);
@@ -1561,10 +1357,10 @@ return view.extend({
 
 			// Offload Monitor
 			E('div',{'class':'cbi-section'},[
-				// Gauges: CPU/NPU tachometer, compass, WiFi tachometers, compass cards, mode banner
+				// Gauges: CPU/NPU load dial, WAN latency dial, WiFi band dials, summary cards
 				E('div', { 'class': 'compass-wrap' }, [
 					cnWrap,
-					compassSvgWrap
+					latencySvgWrap
 				].concat(buildWifiTachoElements(wifi, ti, st, ppe))),
 				renderCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode),
 				// Ethernet port gauges row
@@ -1596,10 +1392,10 @@ return view.extend({
 				var mode = dm.mode || 'router';
 				latestPpe = ppe;
 
-				// Compass update (tachometer embedded inside compass)
+				// WAN latency dial update
 				var hwBuf = hwBufferState(fe, ppe, mode);
 				var cs = compassState(bypass, hwBuf, jitter, wan, wifi, bridge, mode);
-				updateCompassSVG(cs, mode, ppe, ti);
+				updateLatencySVG(cs, jitter, ppe, ti);
 				updateCompassCards(cs, bypass, jitter, wan, wifi, bridge, mode);
 
 				// CPU/NPU Load compass update
