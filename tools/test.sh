@@ -49,6 +49,8 @@ head_ "Layout: file modes"
 for f in root/etc/init.d/fan \
          root/etc/init.d/ledcontrol \
          root/etc/init.d/npu-jitter \
+         root/etc/init.d/airoha-manager-offload \
+         root/etc/hotplug.d/iface/99-airoha-manager-offload \
          root/usr/libexec/npu-jitter-daemon \
          root/usr/libexec/rpcd/luci.airoha_manager \
          root/etc/uci-defaults/30-luci-app-airoha-manager; do
@@ -105,7 +107,7 @@ for blk in conffiles postinst prerm postrm; do
 	fi
 done
 
-for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.6' 'PKG_LICENSE:=GPL-3.0-only' \
+for key in 'LUCI_NAME:=luci-app-airoha-manager' 'PKG_VERSION:=1.1.7' 'PKG_LICENSE:=GPL-3.0-only' \
            'PKG_LICENSE_FILES:=LICENSE'; do
 	if grep -qxF "$key" "$MAKEFILE"; then ok "Makefile declares $key"
 	else bad "Makefile declares $key"; fi
@@ -160,6 +162,8 @@ for f in "$BACKEND" \
          "$SRC/root/etc/init.d/fan" \
          "$SRC/root/etc/init.d/ledcontrol" \
          "$SRC/root/etc/init.d/npu-jitter" \
+         "$SRC/root/etc/init.d/airoha-manager-offload" \
+         "$SRC/root/etc/hotplug.d/iface/99-airoha-manager-offload" \
          "$SRC/root/usr/libexec/npu-jitter-daemon" \
          "$SRC/root/etc/uci-defaults/30-luci-app-airoha-manager"; do
 	if dash -n "$f" 2>/dev/null; then ok "dash -n $(basename "$f")"; else bad "dash -n $(basename "$f")"; fi
@@ -322,6 +326,271 @@ if [ ! -e /usr/libexec/rpcd/airoha-common.sh ]; then
 fi
 
 rm -f /tmp/luci-airoha-manager.*.json /tmp/luci-airoha-manager.*.json.lock
+
+# --------------------------------------------------------------------------
+head_ "Backend: hardware flow offload runtime and TurboACC sync"
+
+FLOWBIN="$WORK/bin-flow"
+mkdir -p "$FLOWBIN" "$WORK/etc/config"
+cat > "$FLOWBIN/jsonfilter" <<'EOF'
+#!/bin/sh
+expr=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-e) expr="$2"; shift 2 ;;
+		-i) shift 2 ;;
+		*) shift ;;
+	esac
+done
+exec python3 -c 'import json,sys
+expr=sys.argv[1]
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for k in expr.lstrip("@.").split("."):
+    d=d.get(k) if isinstance(d,dict) else None
+if d is None:
+    sys.exit(0)
+if isinstance(d,bool):
+    print("true" if d else "false")
+else:
+    print(d)' "$expr"
+EOF
+cat > "$FLOWBIN/uci" <<'PY'
+#!/usr/bin/env python3
+import json, os, sys
+path = os.environ["UCI_STATE"]
+state = json.load(open(path))
+args = sys.argv[1:]
+if args and args[0] == "-q":
+    args = args[1:]
+if not args:
+    sys.exit(1)
+cmd = args[0]
+def save():
+    with open(path, "w") as f:
+        json.dump(state, f)
+if cmd == "get" and len(args) >= 2:
+    parts = args[1].split(".")
+    if len(parts) == 2:
+        val = state.get(parts[0], {}).get(parts[1], {}).get("__type__")
+    elif len(parts) >= 3:
+        val = state.get(parts[0], {}).get(parts[1], {}).get(parts[2])
+    else:
+        val = None
+    if val is None:
+        sys.exit(1)
+    print(val)
+elif cmd == "set" and len(args) >= 2 and "=" in args[1]:
+    lhs, val = args[1].split("=", 1)
+    parts = lhs.split(".")
+    if len(parts) == 3:
+        state.setdefault(parts[0], {}).setdefault(parts[1], {})[parts[2]] = val
+        save()
+elif cmd == "commit":
+    save()
+else:
+    sys.exit(1)
+PY
+cat > "$FLOWBIN/nft" <<'SH'
+#!/bin/sh
+if [ -n "${FLOW_NFT_STATE:-}" ] && [ -f "$FLOW_NFT_STATE" ]; then
+	cat "$FLOW_NFT_STATE"
+fi
+SH
+cat > "$FLOWBIN/firewall-init" <<'SH'
+#!/bin/sh
+sleep 0.2
+if [ -n "${FLOW_NFT_AFTER:-}" ] && [ -f "$FLOW_NFT_AFTER" ]; then
+	cp "$FLOW_NFT_AFTER" "$FLOW_NFT_STATE"
+fi
+echo "firewall $*" >> "$FLOW_LOG"
+SH
+cat > "$FLOWBIN/turboacc-init" <<'SH'
+#!/bin/sh
+echo "turboacc $*" >> "$FLOW_LOG"
+SH
+cat > "$FLOWBIN/offload-init" <<'SH'
+#!/bin/sh
+echo "offload-init $*" >> "$FLOW_LOG"
+SH
+chmod 755 "$FLOWBIN/jsonfilter" "$FLOWBIN/uci" "$FLOWBIN/nft" "$FLOWBIN/firewall-init" \
+	"$FLOWBIN/turboacc-init" "$FLOWBIN/offload-init"
+
+FLOW_UCI="$WORK/flow-uci.json"
+FLOW_CFG="$WORK/etc/config/turboacc"
+FLOW_NFT="$WORK/flow-current.nft"
+FLOW_LOG="$WORK/flow-calls.log"
+FLOW_ACTIVE="$WORK/flow-active.nft"
+FLOW_SOFT="$WORK/flow-soft.nft"
+FLOW_NONE="$WORK/flow-none.nft"
+FLOW_OFFLOAD_INIT="$SRC/root/etc/init.d/airoha-manager-offload"
+FLOW_HOTPLUG="$SRC/root/etc/hotplug.d/iface/99-airoha-manager-offload"
+
+cat > "$FLOW_ACTIVE" <<'NFT'
+table inet fw4 {
+	flowtable ft {
+		hook ingress priority filter
+		devices = { "br-lan", "wan" }
+		flags offload
+		counter
+	}
+}
+NFT
+cat > "$FLOW_SOFT" <<'NFT'
+table inet fw4 {
+	flowtable ft {
+		hook ingress priority filter
+		devices = { "br-lan", "wan" }
+		counter
+	}
+}
+NFT
+printf 'table inet fw4 {\n}\n' > "$FLOW_NONE"
+
+flow_reset() { # flow_reset <fo> <foh> <turboacc> <fastpath> <fo_hw> <applied> <nft> [after]
+	local fo="$1" foh="$2" present="$3" fp="$4" fh="$5" fa="$6"
+	: > "$FLOW_LOG"
+	cp "$7" "$FLOW_NFT"
+	FLOW_NFT_AFTER="${8:-}"
+	if [ "$present" = "1" ]; then
+		: > "$FLOW_CFG"
+		printf '{"firewall":{"@defaults[0]":{"__type__":"defaults","flow_offloading":"%s","flow_offloading_hw":"%s"}},"turboacc":{"config":{"__type__":"turboacc","fastpath":"%s","fastpath_fo_hw":"%s","fastpath_fo_hw_applied":"%s"}}}\n' \
+			"$fo" "$foh" "$fp" "$fh" "$fa" > "$FLOW_UCI"
+	else
+		rm -f "$FLOW_CFG"
+		printf '{"firewall":{"@defaults[0]":{"__type__":"defaults","flow_offloading":"%s","flow_offloading_hw":"%s"}}}\n' \
+			"$fo" "$foh" > "$FLOW_UCI"
+	fi
+}
+flow_call() {
+	PATH="$FLOWBIN:$PATH_FULL" UCI_STATE="$FLOW_UCI" \
+		LUCI_AIROHA_FIREWALL_INIT="$FLOWBIN/firewall-init" \
+		LUCI_AIROHA_TURBOACC_INIT="$FLOWBIN/turboacc-init" \
+		LUCI_AIROHA_TURBOACC_CONFIG="$FLOW_CFG" \
+		FLOW_LOG="$FLOW_LOG" FLOW_NFT_STATE="$FLOW_NFT" \
+		FLOW_NFT_AFTER="$FLOW_NFT_AFTER" \
+		timeout 30 "$WORK/root/backend" "$@"
+}
+flow_reconcile() {
+	PATH="$FLOWBIN:$PATH_FULL" UCI_STATE="$FLOW_UCI" \
+		LUCI_AIROHA_FIREWALL_INIT="$FLOWBIN/firewall-init" \
+		LUCI_AIROHA_TURBOACC_INIT="$FLOWBIN/turboacc-init" \
+		LUCI_AIROHA_TURBOACC_CONFIG="$FLOW_CFG" \
+		FLOW_LOG="$FLOW_LOG" FLOW_NFT_STATE="$FLOW_NFT" \
+		FLOW_NFT_AFTER="$FLOW_NFT_AFTER" \
+		sh -c '. "$1"; reconcile' -- "$FLOW_OFFLOAD_INIT"
+}
+flow_uget() {
+	python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+print(d.get(sys.argv[2],{}).get(sys.argv[3],{}).get(sys.argv[4],""))' \
+		"$FLOW_UCI" "$1" "$2" "$3"
+}
+flow_fields() {
+	jq_ 'str(d["enabled"])+"|"+str(d.get("configured",-1))+"|"+str(d.get("running",-1))'
+}
+flow_log() {
+	paste -sd'|' "$FLOW_LOG" 2>/dev/null
+}
+
+flow_reset 1 1 1 flow_offloading 1 1 "$FLOW_ACTIVE"
+o=$(flow_call call getFlowOffload </dev/null)
+chk "getFlowOffload: configured and hardware flowtable active -> enabled" \
+	"1|1|1" "$(printf '%s' "$o" | flow_fields)"
+
+flow_reset 1 1 1 flow_offloading 1 1 "$FLOW_SOFT"
+o=$(flow_call call getFlowOffload </dev/null)
+chk "getFlowOffload: software-only flowtable reports disabled despite UCI=1" \
+	"0|1|0" "$(printf '%s' "$o" | flow_fields)"
+
+flow_reset 1 1 1 flow_offloading 1 1 "$FLOW_NONE"
+o=$(flow_call call getFlowOffload </dev/null)
+chk "getFlowOffload: missing flowtable reports disabled despite UCI=1" \
+	"0|1|0" "$(printf '%s' "$o" | flow_fields)"
+
+flow_reset 0 0 1 flow_offloading 1 1 "$FLOW_ACTIVE"
+o=$(flow_call call getFlowOffload </dev/null)
+chk "getFlowOffload: UCI disabled reports disabled even if runtime is stale" \
+	"0|0|1" "$(printf '%s' "$o" | flow_fields)"
+
+flow_reset 0 0 1 disabled 0 0 "$FLOW_NONE" "$FLOW_ACTIVE"
+o=$(printf '{"enabled":1}' | flow_call call setFlowOffload)
+chk "setFlowOffload enable returns ok after hardware offload starts" \
+	"ok|1" "$(printf '%s' "$o" | jq_ 'str(d.get("result",""))+"|"+str(d.get("enabled",""))')"
+chk "setFlowOffload enable writes firewall flow_offloading and flow_offloading_hw" \
+	"1|1" "$(flow_uget firewall '@defaults[0]' flow_offloading)|$(flow_uget firewall '@defaults[0]' flow_offloading_hw)"
+chk "setFlowOffload enable syncs TurboACC fastpath and hardware flags" \
+	"flow_offloading|1|1" "$(flow_uget turboacc config fastpath)|$(flow_uget turboacc config fastpath_fo_hw)|$(flow_uget turboacc config fastpath_fo_hw_applied)"
+chk "setFlowOffload enable reloads TurboACC then synchronously restarts firewall" \
+	"turboacc reload|firewall restart" "$(flow_log)"
+
+flow_reset 0 0 1 disabled 0 0 "$FLOW_NONE"
+o=$(printf '{"enabled":1}' | flow_call call setFlowOffload)
+err=$(printf '%s' "$o" | jq_ 'str(d.get("error",""))')
+if [ -n "$err" ]; then
+	ok "setFlowOffload reports an error when hardware flowtable does not start"
+else
+	bad "setFlowOffload reports an error when hardware flowtable does not start" "$o"
+fi
+
+flow_reset 1 1 1 flow_offloading 1 1 "$FLOW_ACTIVE" "$FLOW_NONE"
+o=$(printf '{"enabled":0}' | flow_call call setFlowOffload)
+chk "setFlowOffload disable returns ok" \
+	"ok|0" "$(printf '%s' "$o" | jq_ 'str(d.get("result",""))+"|"+str(d.get("enabled",""))')"
+chk "setFlowOffload disable clears firewall flow_offloading and flow_offloading_hw" \
+	"0|0" "$(flow_uget firewall '@defaults[0]' flow_offloading)|$(flow_uget firewall '@defaults[0]' flow_offloading_hw)"
+chk "setFlowOffload disable clears TurboACC fastpath and hardware flags" \
+	"disabled|0|0" "$(flow_uget turboacc config fastpath)|$(flow_uget turboacc config fastpath_fo_hw)|$(flow_uget turboacc config fastpath_fo_hw_applied)"
+chk "setFlowOffload disable reloads TurboACC then synchronously restarts firewall" \
+	"turboacc reload|firewall restart" "$(flow_log)"
+
+flow_reset 0 0 0 x x x "$FLOW_NONE" "$FLOW_ACTIVE"
+o=$(printf '{"enabled":1}' | flow_call call setFlowOffload)
+chk "setFlowOffload without TurboACC still enables firewall offload" \
+	"ok|1" "$(printf '%s' "$o" | jq_ 'str(d.get("result",""))+"|"+str(d.get("enabled",""))')"
+chk "setFlowOffload without TurboACC does not invoke TurboACC" \
+	"firewall restart" "$(flow_log)"
+
+flow_reset 1 1 1 disabled 0 0 "$FLOW_NONE" "$FLOW_ACTIVE"
+flow_reconcile
+chk "boot reconcile syncs TurboACC when firewall is enabled" \
+	"flow_offloading|1|1" "$(flow_uget turboacc config fastpath)|$(flow_uget turboacc config fastpath_fo_hw)|$(flow_uget turboacc config fastpath_fo_hw_applied)"
+chk "boot reconcile restarts firewall when hardware flowtable is inactive" \
+	"firewall restart" "$(flow_log)"
+
+flow_reset 1 1 1 disabled 0 0 "$FLOW_ACTIVE"
+flow_reconcile
+chk "boot reconcile syncs TurboACC even when runtime is already active" \
+	"flow_offloading|1|1" "$(flow_uget turboacc config fastpath)|$(flow_uget turboacc config fastpath_fo_hw)|$(flow_uget turboacc config fastpath_fo_hw_applied)"
+chk "boot reconcile does not restart an already active firewall" \
+	"" "$(flow_log)"
+
+flow_reset 0 0 1 disabled 0 0 "$FLOW_NONE"
+flow_reconcile
+chk "boot reconcile leaves disabled offload alone" \
+	"0|0|disabled|0|0" "$(flow_uget firewall '@defaults[0]' flow_offloading)|$(flow_uget firewall '@defaults[0]' flow_offloading_hw)|$(flow_uget turboacc config fastpath)|$(flow_uget turboacc config fastpath_fo_hw)|$(flow_uget turboacc config fastpath_fo_hw_applied)"
+chk "boot reconcile does not restart firewall when offload is disabled" \
+	"" "$(flow_log)"
+
+flow_reset 1 1 0 x x x "$FLOW_NONE" "$FLOW_ACTIVE"
+flow_reconcile
+chk "boot reconcile restarts firewall without TurboACC present" \
+	"firewall restart" "$(flow_log)"
+
+: > "$FLOW_LOG"
+PATH="$FLOWBIN:$PATH_FULL" FLOW_LOG="$FLOW_LOG" ACTION=ifup INTERFACE=lan \
+	LUCI_AIROHA_OFFLOAD_INIT="$FLOWBIN/offload-init" \
+	sh "$FLOW_HOTPLUG" >/dev/null 2>&1
+chk "iface hotplug invokes the offload reconcile service on ifup" \
+	"offload-init start" "$(flow_log)"
+
+: > "$FLOW_LOG"
+PATH="$FLOWBIN:$PATH_FULL" FLOW_LOG="$FLOW_LOG" ACTION=ifdown INTERFACE=lan \
+	LUCI_AIROHA_OFFLOAD_INIT="$FLOWBIN/offload-init" \
+	sh "$FLOW_HOTPLUG" >/dev/null 2>&1
+chk "iface hotplug ignores ifdown" "" "$(flow_log)"
 
 # --------------------------------------------------------------------------
 head_ "Backend: WAN health and error alert behaviour"
@@ -1358,6 +1627,8 @@ else
 	"$APKBIN" --allow-untrusted extract --no-chown --destination "$EXT" "$APK" >/dev/null 2>&1
 
 	for f in etc/init.d/fan etc/init.d/ledcontrol etc/init.d/npu-jitter \
+	         etc/init.d/airoha-manager-offload \
+	         etc/hotplug.d/iface/99-airoha-manager-offload \
 	         usr/libexec/npu-jitter-daemon \
 	         usr/libexec/rpcd/luci.airoha_manager etc/uci-defaults/30-luci-app-airoha-manager; do
 		chk "packaged $f is 755" "755" "$(stat -c '%a' "$EXT/$f" 2>/dev/null)"
@@ -1381,7 +1652,9 @@ else
 	# postinst/prerm are folded into the generated maintainer scripts.
 	dump=$("$APKBIN" adbdump "$APK" 2>/dev/null)
 	for cmd in 'fan enable' 'fan start' 'ledcontrol enable' 'ledcontrol start' \
-	           'npu-jitter enable' 'npu-jitter start' 'rpcd reload'; do
+	           'npu-jitter enable' 'npu-jitter start' \
+	           'airoha-manager-offload enable' 'airoha-manager-offload start' \
+	           'rpcd reload'; do
 		if printf '%s' "$dump" | grep -q "$cmd"; then ok "post-install runs: $cmd"
 		else bad "post-install runs: $cmd"; fi
 	done
@@ -1403,13 +1676,16 @@ else
 	fi
 	chmod_cmd=$(printf '%s' "$dump" | sed -n '/chmod 0755 \/etc\/init\.d\/fan/,/2>\/dev\/null/p')
 	for f in /etc/init.d/fan /etc/init.d/ledcontrol /etc/init.d/npu-jitter \
+	         /etc/init.d/airoha-manager-offload \
+	         /etc/hotplug.d/iface/99-airoha-manager-offload \
 	         /usr/libexec/npu-jitter-daemon /usr/libexec/rpcd/luci.airoha_manager; do
 		if printf '%s' "$chmod_cmd" | grep -q -- "$f"; then ok "post-install chmod covers $f"
 		else bad "post-install chmod covers $f"; fi
 	done
 
 	for cmd in 'fan stop' 'fan disable' 'ledcontrol stop' 'ledcontrol disable' \
-	           'npu-jitter stop' 'npu-jitter disable'; do
+	           'npu-jitter stop' 'npu-jitter disable' \
+	           'airoha-manager-offload disable'; do
 		if printf '%s' "$dump" | grep -q "$cmd"; then ok "pre-deinstall runs: $cmd"
 		else bad "pre-deinstall runs: $cmd"; fi
 	done

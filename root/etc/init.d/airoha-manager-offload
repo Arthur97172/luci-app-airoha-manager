@@ -1,0 +1,52 @@
+#!/bin/sh /etc/rc.common
+
+# Runs after network (S20) and before turboacc (S90) so the firewall flowtable
+# is rebuilt once interfaces exist, and the TurboACC fastpath selection matches
+# the firewall hardware-offload setting across reboots.
+START=89
+
+_firewall_init="${LUCI_AIROHA_FIREWALL_INIT:-/etc/init.d/firewall}"
+_turboacc_config="${LUCI_AIROHA_TURBOACC_CONFIG:-/etc/config/turboacc}"
+
+_offload_configured() {
+	local fo foh
+	fo=$(uci get firewall.@defaults[0].flow_offloading 2>/dev/null)
+	foh=$(uci get firewall.@defaults[0].flow_offloading_hw 2>/dev/null)
+	[ "$fo" = "1" ] && [ "$foh" = "1" ]
+}
+
+_offload_running() {
+	command -v nft >/dev/null 2>&1 || return 1
+	nft list flowtables 2>/dev/null | awk '
+		BEGIN { table = 0; inft = 0; active = 0 }
+		$1 == "table" { table = ($3 == "fw4"); inft = 0; next }
+		table && $1 == "flowtable" && $2 == "ft" { inft = 1; next }
+		inft && $1 == "flags" && index($0, "offload") { active = 1 }
+		inft && $1 == "}" { inft = 0 }
+		END { exit(active ? 0 : 1) }
+	'
+}
+
+reconcile() {
+	_offload_configured || return 0
+
+	if [ -f "$_turboacc_config" ] && \
+	   [ -n "$(uci -q get turboacc.config 2>/dev/null)" ]; then
+		uci -q set turboacc.config.fastpath=flow_offloading
+		uci -q set turboacc.config.fastpath_fo_hw=1
+		uci -q set turboacc.config.fastpath_fo_hw_applied=1
+		uci -q commit turboacc
+	fi
+
+	_offload_running && return 0
+	[ -x "$_firewall_init" ] || return 0
+	"$_firewall_init" restart >/dev/null 2>&1
+}
+
+start() {
+	reconcile
+}
+
+reload() {
+	reconcile
+}

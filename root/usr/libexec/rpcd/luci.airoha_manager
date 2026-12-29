@@ -790,15 +790,35 @@ get_vlan_offload() {
 	printf '{"enabled":%d}' "${val:-0}"
 }
 
-get_flow_offload() {
+_flow_offload_configured() {
 	local fo foh
 	fo=$(uci get firewall.@defaults[0].flow_offloading 2>/dev/null)
 	foh=$(uci get firewall.@defaults[0].flow_offloading_hw 2>/dev/null)
-	if [ "$fo" = "1" ] && [ "$foh" = "1" ]; then
-		printf '{"enabled":1}'
-	else
-		printf '{"enabled":0}'
-	fi
+	[ "$fo" = "1" ] && [ "$foh" = "1" ]
+}
+
+# A hardware flowtable is only really active when fw4 installed it with the
+# offload flag; UCI alone can say "1" while fw4 fell back to software or built
+# no flowtable at all at boot.
+_flow_offload_running() {
+	command -v nft >/dev/null 2>&1 || return 1
+	nft list flowtables 2>/dev/null | awk '
+		BEGIN { table = 0; inft = 0; active = 0 }
+		$1 == "table" { table = ($3 == "fw4"); inft = 0; next }
+		table && $1 == "flowtable" && $2 == "ft" { inft = 1; next }
+		inft && $1 == "flags" && index($0, "offload") { active = 1 }
+		inft && $1 == "}" { inft = 0 }
+		END { exit(active ? 0 : 1) }
+	'
+}
+
+get_flow_offload() {
+	local configured=0 running=0 enabled=0
+	_flow_offload_configured && configured=1
+	_flow_offload_running && running=1
+	[ "$configured" = "1" ] && [ "$running" = "1" ] && enabled=1
+	printf '{"enabled":%d,"configured":%d,"running":%d}' \
+		"$enabled" "$configured" "$running"
 }
 
 get_pppoe_offload() {
@@ -1607,20 +1627,57 @@ set_pppoe_offload() {
 	fi
 	printf '{"result":"ok","enabled":%d}' "$enabled"
 }
+_flow_offload_sync_turboacc() {
+	local enabled="$1"
+	local cfg="${LUCI_AIROHA_TURBOACC_CONFIG:-/etc/config/turboacc}"
+	[ -f "$cfg" ] || return 0
+	[ -n "$(uci -q get turboacc.config 2>/dev/null)" ] || return 0
+	if [ "$enabled" = "1" ]; then
+		uci -q set turboacc.config.fastpath=flow_offloading
+		uci -q set turboacc.config.fastpath_fo_hw=1
+		uci -q set turboacc.config.fastpath_fo_hw_applied=1
+	else
+		uci -q set turboacc.config.fastpath=disabled
+		uci -q set turboacc.config.fastpath_fo_hw=0
+		uci -q set turboacc.config.fastpath_fo_hw_applied=0
+	fi
+	uci -q commit turboacc
+}
+
 set_flow_offload() {
-	local enabled
+	local enabled firewall_init turboacc_init turboacc_cfg
 	enabled=$(echo "$1" | jsonfilter -e "@.enabled" 2>/dev/null)
 	[ -z "$enabled" ] && enabled="0"
 	if [ "$enabled" != "0" ] && [ "$enabled" != "1" ]; then
 		echo '{"error":"enabled must be 0 or 1"}'
 		return
 	fi
+	firewall_init="${LUCI_AIROHA_FIREWALL_INIT:-/etc/init.d/firewall}"
+	turboacc_init="${LUCI_AIROHA_TURBOACC_INIT:-/etc/init.d/turboacc}"
+	turboacc_cfg="${LUCI_AIROHA_TURBOACC_CONFIG:-/etc/config/turboacc}"
+
 	# Set both flow_offloading and flow_offloading_hw (consistent with flowsense)
 	uci set firewall.@defaults[0].flow_offloading="$enabled" 2>/dev/null
 	uci set firewall.@defaults[0].flow_offloading_hw="$enabled" 2>/dev/null
 	uci commit firewall 2>/dev/null
-	# Restart firewall to apply changes
-	/etc/init.d/firewall restart 2>/dev/null &
+
+	# TurboACC keeps its own fastpath selection and would otherwise overwrite
+	# the firewall options on its next apply.
+	_flow_offload_sync_turboacc "$enabled"
+
+	if [ -f "$turboacc_cfg" ] && \
+	   [ -n "$(uci -q get turboacc.config 2>/dev/null)" ] && \
+	   [ -x "$turboacc_init" ]; then
+		"$turboacc_init" reload >/dev/null 2>&1
+	fi
+	if [ -x "$firewall_init" ]; then
+		"$firewall_init" restart >/dev/null 2>&1
+	fi
+
+	if [ "$enabled" = "1" ] && ! _flow_offload_running; then
+		echo '{"error":"hardware flow offloading failed to start"}'
+		return
+	fi
 	printf '{"result":"ok","enabled":%d}' "$enabled"
 }
 set_apmode_offload() {

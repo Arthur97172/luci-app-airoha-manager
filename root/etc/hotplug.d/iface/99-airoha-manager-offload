@@ -1,0 +1,9 @@
+#!/bin/sh
+
+# 20-firewall reloads fw4 on ifup/ifupdate; retry the hardware flowtable once
+# the interface event has been processed in case fw4 fell back or skipped it.
+[ "$ACTION" = ifup -o "$ACTION" = ifupdate ] || exit 0
+
+init="${LUCI_AIROHA_OFFLOAD_INIT:-/etc/init.d/airoha-manager-offload}"
+[ -x "$init" ] || exit 0
+"$init" start >/dev/null 2>&1

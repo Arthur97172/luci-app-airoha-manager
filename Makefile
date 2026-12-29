@@ -3,7 +3,7 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_NAME:=luci-app-airoha-manager
-PKG_VERSION:=1.1.6
+PKG_VERSION:=1.1.7
 # 版本约定：每次提交将补丁版本号 +1（1.0.4 -> 1.0.5 ... -> 1.0.9 -> 1.1.0），
 # 不使用 -rN 发布后缀。
 #
@@ -93,6 +93,8 @@ define Package/$(LUCI_NAME)/postinst
 # such install. root/etc/uci-defaults/ makes the same repair earlier, before
 # that loop; this repeats it for the paths where that did not run.
 chmod 0755 /etc/init.d/fan /etc/init.d/ledcontrol /etc/init.d/npu-jitter \
+	/etc/init.d/airoha-manager-offload \
+	/etc/hotplug.d/iface/99-airoha-manager-offload \
 	/usr/libexec/npu-jitter-daemon \
 	/usr/libexec/rpcd/luci.airoha_manager 2>/dev/null
 
@@ -113,6 +115,10 @@ fi
 # Enable and start the npu-jitter service
 /etc/init.d/npu-jitter enable 2>/dev/null
 /etc/init.d/npu-jitter start 2>/dev/null
+
+# Enable and run the flow-offload boot reconciliation service
+/etc/init.d/airoha-manager-offload enable 2>/dev/null
+/etc/init.d/airoha-manager-offload start 2>/dev/null
 
 # Bridge acceleration is opt-in through the NPU page. Remove defaults from
 # earlier builds so only firewall hardware flow offload is enabled by default.
@@ -143,6 +149,9 @@ define Package/$(LUCI_NAME)/prerm
 # Stop and disable the npu-jitter service
 /etc/init.d/npu-jitter stop 2>/dev/null
 /etc/init.d/npu-jitter disable 2>/dev/null
+
+# Disable the flow-offload boot reconciliation service
+/etc/init.d/airoha-manager-offload disable 2>/dev/null
 
 # Reload rpcd to unregister the luci.airoha_manager backend
 /etc/init.d/rpcd reload 2>/dev/null
